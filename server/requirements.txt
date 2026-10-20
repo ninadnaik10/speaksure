@@ -7,21 +7,18 @@ python-multipart==0.0.32
 pydantic==2.13.5
 pydantic-settings==2.15.0
 
+# Auth
+PyJWT==2.10.1
+
 # Data
 pymongo==4.15.3
 
-# Audio + ML
+# Audio + ML (ONNX models; the PyTorch/Keras originals and the tools that
+# convert them are in requirements-convert.txt)
 numpy==2.2.6
-scipy==1.15.3
-scikit-learn==1.6.1  # must match the version that pickled scaler.pkl
-joblib==1.5.2
-librosa==0.11.0
 soundfile==0.13.1
-numba==0.62.1
-torch==2.8.0
-transformers==4.57.0
-tensorflow==2.20.0
-keras==3.11.3
+onnxruntime==1.23.2
+huggingface_hub==0.36.2  # fetches the wav2vec2 model at deploy time
 
 # External services
 assemblyai==0.44.3

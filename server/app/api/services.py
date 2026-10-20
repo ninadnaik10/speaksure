@@ -1,75 +1,57 @@
 import logging
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import assemblyai as aai
-import joblib
-import librosa
-import numpy as np
 import soundfile as sf
-import tensorflow as tf
-import torch
 from google import genai
-from pymongo import MongoClient
-from transformers import Wav2Vec2Model, Wav2Vec2Processor
+from google.genai import errors as genai_errors
+import gridfs
+from bson import ObjectId
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from app.core.config import Settings
+from app.core.inference import ConfidenceModel
 
 logger = logging.getLogger(__name__)
 
-CHUNK_SECONDS = 10
+# Gemini often answers 503 ("high demand") or 429 for a short while; wait and
+# retry those rather than giving up on the first one.
+FEEDBACK_RETRY_DELAYS = (2, 5, 10)
+TRANSIENT_GEMINI_CODES = {429, 500, 502, 503, 504}
+
+# Interview lifecycle: answers are stored while "recording"; submitting moves it
+# to "queued", and the worker takes it through "processing" to "completed" or
+# "failed".
+RECORDING, QUEUED, PROCESSING, COMPLETED, FAILED = (
+    "recording", "queued", "processing", "completed", "failed",
+)
+MAX_JOB_ATTEMPTS = 3
+# A job still "processing" after this long belongs to a worker that died.
+STALE_CLAIM_AFTER = timedelta(minutes=15)
 
 
 class MLService:
-    """Wav2Vec2 feature extraction plus the trained MLP confidence classifier."""
+    """Confidence scoring: ONNX wav2vec2 embeddings fed to the MLP classifier."""
 
     def __init__(self, settings: Settings) -> None:
-        torch.set_num_threads(settings.torch_num_threads)
-        self.sample_rate = settings.sample_rate
-
-        logger.info("Loading %s", settings.transformer_model_name)
-        self.processor = Wav2Vec2Processor.from_pretrained(settings.transformer_model_name)
-        self.wav2vec2 = Wav2Vec2Model.from_pretrained(settings.transformer_model_name)
-        self.wav2vec2.eval()
-
-        logger.info("Loading MLP classifier and scaler")
-        self.classifier = tf.keras.models.load_model(str(settings.keras_model_path))
-        self.scaler = joblib.load(settings.scaler_path)
-
-    def _extract_features(self, audio_chunk: np.ndarray) -> np.ndarray:
-        inputs = self.processor(
-            audio_chunk,
-            sampling_rate=self.sample_rate,
-            return_tensors="pt",
-            padding=True,
+        logger.info(
+            "Loading %s and %s", settings.embedder_model_file, settings.classifier_model_file
         )
-        with torch.no_grad():
-            outputs = self.wav2vec2(**inputs)
-        return outputs.last_hidden_state.mean(dim=1).squeeze().numpy()
+        self._model = ConfidenceModel(
+            settings.embedder_path,
+            settings.classifier_path,
+            settings.sample_rate,
+            settings.inference_threads,
+            settings.inference_memory_arena,
+        )
 
     def predict(self, audio_path: Path) -> tuple[list[int], float]:
         """Return a per-10s-chunk confidence sequence (1-5) and its average."""
-        audio, sample_rate = librosa.load(str(audio_path), sr=self.sample_rate)
-
-        chunk_size = CHUNK_SECONDS * sample_rate
-        num_chunks = int(np.ceil(len(audio) / chunk_size))
-        prediction_sequence: list[int] = []
-
-        for index in range(num_chunks):
-            start = index * chunk_size
-            end = min((index + 1) * chunk_size, len(audio))
-            chunk = audio[start:end]
-            if len(chunk) == 0:
-                continue
-
-            features = self._extract_features(chunk).reshape(1, -1)
-            predictions = self.classifier.predict(self.scaler.transform(features), verbose=0)
-            prediction_sequence.append(int(np.argmax(predictions) + 1))
-
-        if not prediction_sequence:
-            return [], 0.0
-        average = round(sum(prediction_sequence) / len(prediction_sequence), 2)
-        return prediction_sequence, average
+        return self._model.predict(audio_path)
 
 
 class TranscriptionService:
@@ -123,6 +105,17 @@ class FeedbackService:
         The speech rate is: {speech_rate_wpm}
         """
 
+        for delay in FEEDBACK_RETRY_DELAYS:
+            try:
+                return self._request(prompt)
+            except genai_errors.APIError as exc:
+                if exc.code not in TRANSIENT_GEMINI_CODES:
+                    raise
+                logger.warning("Gemini returned %s; retrying in %ss", exc.code, delay)
+                time.sleep(delay)
+        return self._request(prompt)
+
+    def _request(self, prompt: str) -> str:
         response = self._client.models.generate_content(model=self._model, contents=prompt)
         return response.text or ""
 
@@ -137,6 +130,7 @@ class DatabaseService:
             settings.mongo_uri, serverSelectionTimeoutMS=5000, connect=False
         )
         self.db = self.client[settings.database_name]
+        self.audio = gridfs.GridFS(self.db, collection="answer_audio")
 
     def ping(self) -> None:
         self.client.admin.command("ping")
@@ -144,20 +138,134 @@ class DatabaseService:
     def close(self) -> None:
         self.client.close()
 
-    def upload_results(self, interview_id: str, name: str, response: dict[str, Any]) -> None:
-        existing = self.db.results.find_one({"interview_id": interview_id})
-        if existing:
-            self.db.results.update_one(
-                {"interview_id": interview_id},
-                {"$push": {"responses": response}},
-            )
-        else:
-            self.db.results.insert_one(
-                {"interview_id": interview_id, "name": name, "responses": [response]}
-            )
+    def create_user(self, name: str, email: str, password_hash: str) -> dict[str, Any] | None:
+        """Insert a user; returns None when the email is already registered."""
+        self.db.users.create_index("email", unique=True)
+        user = {"name": name, "email": email, "password_hash": password_hash}
+        try:
+            result = self.db.users.insert_one(user)
+        except DuplicateKeyError:
+            return None
+        return {**user, "_id": result.inserted_id}
 
-    def get_results(self) -> list[dict[str, Any]]:
-        return list(self.db.results.find({}, {"_id": 0}))
+    def find_user_by_email(self, email: str) -> dict[str, Any] | None:
+        return self.db.users.find_one({"email": email})
+
+    def find_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        if not ObjectId.is_valid(user_id):
+            return None
+        return self.db.users.find_one({"_id": ObjectId(user_id)})
+
+    def count_interviews(self, user_id: str) -> int:
+        return self.db.results.count_documents({"user_id": user_id})
+
+    def find_interview(self, interview_id: str, user_id: str) -> dict[str, Any] | None:
+        return self.db.results.find_one({"interview_id": interview_id, "user_id": user_id})
+
+    def add_answer(
+        self, interview_id: str, user_id: str, name: str, question: str, wav: bytes
+    ) -> bool:
+        """Store an answer's audio on a recording interview, creating it if new.
+
+        `name` is the interview's title, recorded only when the interview is created.
+
+        Returns False when the interview is no longer recording or the id
+        belongs to another user.
+        """
+        # interview_id is unique, so the upsert below can never create a second
+        # document for an interview that has already been submitted.
+        self.db.results.create_index("interview_id", unique=True)
+        file_id = self.audio.put(wav, filename=f"{interview_id}.wav")
+        try:
+            # The filter's equality fields (ids, status) seed an inserted document.
+            self.db.results.update_one(
+                {"interview_id": interview_id, "user_id": user_id, "status": RECORDING},
+                {
+                    "$setOnInsert": {"name": name, "created_at": _now(), "responses": []},
+                    "$push": {"answers": {"question": question, "audio_file_id": file_id}},
+                },
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            self.audio.delete(file_id)
+            return False
+        return True
+
+    def submit_interview(self, interview_id: str, user_id: str) -> bool:
+        """Queue a recording interview that has at least one answer."""
+        result = self.db.results.update_one(
+            {
+                "interview_id": interview_id,
+                "user_id": user_id,
+                "status": RECORDING,
+                "answers.0": {"$exists": True},
+            },
+            {"$set": {"status": QUEUED, "submitted_at": _now(), "attempts": 0}},
+        )
+        return result.modified_count == 1
+
+    def claim_next_job(self) -> dict[str, Any] | None:
+        """Atomically take the oldest queued (or abandoned) interview to process."""
+        stale = _now() - STALE_CLAIM_AFTER
+        self.db.results.update_many(
+            {
+                "status": PROCESSING,
+                "claimed_at": {"$lt": stale},
+                "attempts": {"$gte": MAX_JOB_ATTEMPTS},
+            },
+            {"$set": {"status": FAILED, "error": "Processing timed out"}},
+        )
+        return self.db.results.find_one_and_update(
+            {
+                "$or": [
+                    {"status": QUEUED},
+                    {"status": PROCESSING, "claimed_at": {"$lt": stale}},
+                ],
+                "attempts": {"$lt": MAX_JOB_ATTEMPTS},
+            },
+            {"$set": {"status": PROCESSING, "claimed_at": _now()}, "$inc": {"attempts": 1}},
+            sort=[("submitted_at", 1)],
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def read_audio(self, file_id: ObjectId) -> bytes:
+        return self.audio.get(file_id).read()
+
+    def complete_job(self, job: dict[str, Any], responses: list[dict[str, Any]]) -> None:
+        self.db.results.update_one(
+            {"_id": job["_id"]},
+            {
+                "$set": {"status": COMPLETED, "responses": responses, "completed_at": _now()},
+                "$unset": {"answers": "", "claimed_at": "", "error": ""},
+            },
+        )
+        # The analysis is all that is kept; the recordings are not needed again.
+        for answer in job["answers"]:
+            self.audio.delete(answer["audio_file_id"])
+
+    def fail_job(self, job: dict[str, Any], error: str) -> None:
+        """Requeue for another attempt, or mark failed once attempts run out."""
+        retry = job["attempts"] < MAX_JOB_ATTEMPTS
+        self.db.results.update_one(
+            {"_id": job["_id"]},
+            {
+                "$set": {"status": QUEUED if retry else FAILED, "error": error[:500]},
+                "$unset": {"claimed_at": ""},
+            },
+        )
+
+    def get_results(self, user_id: str) -> list[dict[str, Any]]:
+        return list(
+            self.db.results.find(
+                {"user_id": user_id},
+                {"_id": 0, "answers": 0, "claimed_at": 0, "error": 0},
+                sort=[("created_at", -1)],
+            )
+        )
 
     def find_results_by_interview_id(self, interview_id: str) -> dict[str, Any] | None:
         return self.db.results.find_one({"interview_id": interview_id}, {"_id": 0})
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

@@ -3,27 +3,21 @@ import logging
 import tempfile
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 
 from app.core.audio import AudioError, UploadTooLarge, convert_to_wav, save_upload
-from app.api.services import DatabaseService, FeedbackService, MLService, TranscriptionService
+from app.api.auth import CurrentUser
+from app.api.auth import router as auth_router
+from app.api.services import QUEUED, RECORDING, DatabaseService
 
 logger = logging.getLogger(__name__)
 
+MAX_ANSWERS_PER_INTERVIEW = 20
+
 router = APIRouter()
-
-
-def _ml(request: Request) -> MLService:
-    return request.app.state.ml_service
-
-
-def _transcription(request: Request) -> TranscriptionService:
-    return request.app.state.transcription_service
-
-
-def _feedback(request: Request) -> FeedbackService:
-    return request.app.state.feedback_service
+router.include_router(auth_router)
 
 
 def _db(request: Request) -> DatabaseService:
@@ -47,22 +41,65 @@ async def health(request: Request) -> dict:
     }
 
 
-@router.post("/predict")
-async def predict(
+@router.get("/interviews/quota")
+async def interview_quota(request: Request, user: CurrentUser) -> dict:
+    used = await asyncio.to_thread(_db(request).count_interviews, user.id)
+    # A null limit means unlimited.
+    limit = None if user.is_superuser else request.app.state.settings.max_interviews_per_user
+    return {"used": used, "limit": limit}
+
+
+@router.post("/interviews/{interview_id}/answers", status_code=status.HTTP_201_CREATED)
+async def upload_answer(
     request: Request,
+    user: CurrentUser,
+    interview_id: UUID,
     audio: Annotated[UploadFile, File()],
-    interview_id: Annotated[str, Form()],
-    name: Annotated[str, Form()],
-    question: Annotated[str, Form()] = "N/A",
+    question: Annotated[str, Form(max_length=1000)],
+    # Only used when this answer starts the interview; sent with every answer
+    # so the client need not track which upload creates it.
+    interview_name: Annotated[str, Form(min_length=1, max_length=100)],
 ) -> dict:
+    """Store one recorded answer; analysis waits until the interview is submitted."""
     settings = request.app.state.settings
+    db = _db(request)
+    interview_key = str(interview_id)
+    interview_name = interview_name.strip()
+    if not interview_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a name for the interview",
+        )
+
+    # Checked before any audio work. Only a new interview counts against the
+    # limit, and superusers have none.
+    interview = await asyncio.to_thread(db.find_interview, interview_key, user.id)
+    if interview is None:
+        if not user.is_superuser:
+            used = await asyncio.to_thread(db.count_interviews, user.id)
+            if used >= settings.max_interviews_per_user:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"You have used all {settings.max_interviews_per_user} interviews on your account.",
+                )
+    elif interview.get("status") != RECORDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This interview has already been submitted",
+        )
+    elif len(interview.get("answers", [])) >= MAX_ANSWERS_PER_INTERVIEW:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This interview already has the maximum number of answers",
+        )
 
     with tempfile.TemporaryDirectory(prefix="speaksure-") as workdir:
         raw_path = Path(workdir) / "upload"
         wav_path = Path(workdir) / "audio.wav"
-
         try:
             await save_upload(audio, raw_path, settings.max_upload_bytes)
+            # Convert now: it rejects undecodable uploads immediately, and the
+            # mono 16 kHz wav is far smaller to store than the browser's video.
             await convert_to_wav(raw_path, wav_path, settings.sample_rate)
         except UploadTooLarge as exc:
             raise HTTPException(
@@ -72,55 +109,32 @@ async def predict(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
+        wav = wav_path.read_bytes()
 
-        try:
-            # Inference is CPU-bound and transcription is a network round-trip,
-            # so overlap them; both run off the event loop.
-            (prediction_sequence, avg_prediction), transcript_result = await asyncio.gather(
-                asyncio.to_thread(_ml(request).predict, wav_path),
-                asyncio.to_thread(_transcription(request).transcribe, wav_path),
-            )
-            transcript, num_words, duration, speech_rate_wpm = transcript_result
-
-            feedback = await asyncio.to_thread(
-                _feedback(request).generate,
-                question,
-                transcript,
-                avg_prediction,
-                speech_rate_wpm,
-            )
-        except Exception as exc:
-            logger.exception("Prediction failed for interview %s", interview_id)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-            ) from exc
-
-    response = {
-        "question": question,
-        "prediction": prediction_sequence,
-        "avg_prediction": avg_prediction,
-        "transcript": transcript,
-        "numofwords": num_words,
-        "duration": round(duration, 2),
-        "speech_rate_wpm": speech_rate_wpm,
-        "feedback": feedback,
-    }
-
-    try:
-        await asyncio.to_thread(
-            _db(request).upload_results, interview_id, name, response
-        )
-    except Exception as exc:
-        logger.exception("Could not persist results for interview %s", interview_id)
+    stored = await asyncio.to_thread(
+        db.add_answer, interview_key, user.id, interview_name, question, wav
+    )
+    if not stored:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Analysis succeeded but could not be saved: {exc}",
-        ) from exc
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This interview has already been submitted",
+        )
+    return {"message": "Answer saved"}
 
-    return {"message": "OK", **response}
+
+@router.post("/interviews/{interview_id}/submit", status_code=status.HTTP_202_ACCEPTED)
+async def submit_interview(request: Request, user: CurrentUser, interview_id: UUID) -> dict:
+    """Queue every stored answer of the interview for analysis."""
+    queued = await asyncio.to_thread(_db(request).submit_interview, str(interview_id), user.id)
+    if not queued:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Interview not found, already submitted, or has no answers",
+        )
+    return {"status": QUEUED}
 
 
 @router.get("/get_results")
-async def get_results(request: Request) -> dict:
-    results = await asyncio.to_thread(_db(request).get_results)
+async def get_results(request: Request, user: CurrentUser) -> dict:
+    results = await asyncio.to_thread(_db(request).get_results, user.id)
     return {"results": results}

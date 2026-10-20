@@ -1,8 +1,6 @@
 import React from "react";
-import "./App.css";
 import Structure from "./layout/Structure";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import HomePage from "./Pages/HomePage";
+import { BrowserRouter } from "react-router-dom";
 
 const App: React.FC = () => {
   return (

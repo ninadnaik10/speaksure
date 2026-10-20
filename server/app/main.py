@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import anyio.to_thread
 from fastapi import FastAPI, Request, status
@@ -9,6 +10,7 @@ from pymongo.errors import PyMongoError
 
 from app.api import router
 from app.api.services import DatabaseService, FeedbackService, MLService, TranscriptionService
+from app.api.worker import InterviewWorker
 from app.core.config import Settings, get_settings
 
 logging.basicConfig(
@@ -34,8 +36,21 @@ async def lifespan(app: FastAPI):
     app.state.db_service = DatabaseService(settings)
     logger.info("Services ready")
 
+    worker = InterviewWorker(
+        app.state.db_service,
+        app.state.ml_service,
+        app.state.transcription_service,
+        app.state.feedback_service,
+        settings.worker_poll_seconds,
+    )
+    worker_task = asyncio.create_task(worker.run())
+
     yield
 
+    # An interview cut off mid-analysis is picked up again once its claim goes stale.
+    worker_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await worker_task
     app.state.db_service.close()
     logger.info("Shutdown complete")
 

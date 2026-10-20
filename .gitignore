@@ -15,6 +15,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!client/src/lib/
 lib64/
 parts/
 sdist/
@@ -216,3 +217,10 @@ __marimo__/
 .streamlit/secrets.toml
 # macOS
 .DS_Store
+
+# ONNX conversion notebook: downloaded test audio
+server/notebooks/data/
+# wav2vec2 ONNX exports are over GitHub's 100 MB file limit
+server/app/models/wav2vec2_embedder*.onnx
+# huggingface_hub download metadata for the fetched model
+server/app/models/.cache/

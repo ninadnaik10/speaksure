@@ -10,16 +10,14 @@ Group=speaksure
 WorkingDirectory=/opt/speaksure/app/server
 EnvironmentFile=/etc/speaksure.env
 
-# 1 OCPU: one BLAS thread per worker avoids pure contention overhead.
-# Raise to 2 if you resize the instance to 4 OCPU.
-Environment=OMP_NUM_THREADS=1
-Environment=MKL_NUM_THREADS=1
-Environment=TF_CPP_MIN_LOG_LEVEL=2
 Environment=PYTHONUNBUFFERED=1
+# Each worker loads the models (~850 MB peak). gunicorn reads WEB_CONCURRENCY
+# as its worker count; set WEB_CONCURRENCY=1 in /etc/speaksure.env on a
+# 1 GB machine (values there override this default).
+Environment=WEB_CONCURRENCY=2
 
 ExecStart=/opt/speaksure/venv/bin/gunicorn app.main:app \
     --worker-class uvicorn_worker.UvicornWorker \
-    --workers 2 \
     --bind 127.0.0.1:5000 \
     --timeout 300 \
     --graceful-timeout 60 \
@@ -30,7 +28,7 @@ Restart=always
 RestartSec=5
 KillSignal=SIGTERM
 
-# Model loading takes ~30-60s on Ampere A1; don't let systemd give up early.
+# Model loading takes a few seconds, longer on a small or swapping machine.
 TimeoutStartSec=300
 
 # Hardening
@@ -41,7 +39,6 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-ReadWritePaths=/opt/speaksure/hf-cache
 
 [Install]
 WantedBy=multi-user.target

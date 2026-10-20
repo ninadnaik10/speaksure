@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
 import { ThemeProvider } from "./components/theme-provider";
+import { AuthProvider } from "./lib/auth";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {
@@ -13,7 +14,9 @@ const root = createRoot(rootElement);
 root.render(
   <StrictMode>
     <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </ThemeProvider>
   </StrictMode>
 );

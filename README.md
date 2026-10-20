@@ -48,10 +48,15 @@ speaksure-interview/
 │   │   │   ├── config.py            # Settings (pydantic-settings)
 │   │   │   └── audio.py             # Upload streaming + ffmpeg normalisation
 │   │   ├── models/                  # ML artifacts
-│   │   │   ├── trained_model.h5     # TensorFlow MLP model
-│   │   │   └── scaler.pkl           # Feature scaler
+│   │   │   ├── wav2vec2_embedder*.onnx      # wav2vec2 feature extractor (ONNX)
+│   │   │   ├── confidence_classifier.onnx   # Scaler + MLP (ONNX)
+│   │   │   ├── trained_model.h5     # Original Keras MLP (source for the ONNX export)
+│   │   │   └── scaler.pkl           # Original feature scaler
 │   │   └── main.py                  # ASGI application factory
+│   ├── notebooks/
+│   │   └── onnx_conversion.ipynb    # ONNX export + accuracy check against the originals
 │   ├── requirements.txt             # Python dependencies
+│   ├── requirements-convert.txt     # Extra dependencies for the conversion notebook
 │   └── run.py                       # Development entry point
 │
 ├── deploy/                          # systemd unit, nginx site, deploy script
@@ -75,14 +80,10 @@ speaksure-interview/
 
 - **FastAPI** - Python web framework (ASGI)
 - **Uvicorn / Gunicorn** - ASGI server and process manager
-- **TensorFlow** - Deep learning framework for MLP model
-- **PyTorch** - Deep learning framework for Wav2Vec2
-- **Transformers (Hugging Face)** - Wav2Vec2 audio feature extraction
-- **librosa** - Audio processing and analysis
+- **ONNX Runtime** - Runs the Wav2Vec2 feature extractor and the MLP (exported from PyTorch and Keras)
 - **AssemblyAI** - Speech-to-text transcription
 - **MongoDB** - Database
 - **Google Gemini** - LLM for generating insights
-- **scikit-learn** - Feature scaling
 
 ### Machine Learning Pipeline
 
@@ -127,6 +128,12 @@ venv\Scripts\activate  # On Windows
 
 # Install dependencies
 pip install -r requirements.txt
+
+# Download the wav2vec2 ONNX model (378 MB, too large for git) from the private
+# huggingface.co/thedetonator/speaksure-wav2vec2-onnx repo, at the commit pinned
+# in app/core/config.py. Needs `hf auth login` (or HF_TOKEN) with read access.
+# deploy/deploy.sh runs this on every deploy.
+python -m app.manage fetch-model
 
 # Create .env file in the server directory
 touch .env
@@ -191,11 +198,11 @@ Production refuses to boot with a default `SECRET_KEY` or a wildcard CORS origin
 
 - `APP_ENV`: `development` or `production`
 - `SAMPLE_RATE`: Audio sampling rate (default: 16000 Hz)
-- `TRANSFORMER_MODEL_NAME`: Wav2Vec2 model identifier
+- `EMBEDDER_MODEL_FILE`: Which wav2vec2 ONNX export in `app/models/` to use
 - `DATABASE_NAME`: MongoDB database name
 - `MAX_UPLOAD_BYTES`: Upload ceiling (default: 100 MB)
 - `CORS_ORIGINS`: Comma-separated; leave empty when served same-origin
-- `TORCH_NUM_THREADS` / `THREAD_POOL_SIZE`: CPU tuning for small instances
+- `INFERENCE_THREADS` / `THREAD_POOL_SIZE`: CPU tuning for small instances (`TORCH_NUM_THREADS` is still accepted)
 
 ### Frontend Configuration
 
