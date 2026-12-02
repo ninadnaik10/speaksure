@@ -25,6 +25,7 @@ echo "==> Pushing main to GitHub"
 git push origin main
 
 # Pull first, then run remote.sh from the pulled code, so changes to remote.sh
-# itself take effect in this deploy.
+# itself take effect in this deploy. The pull runs as speaksure, whose umask
+# can leave a new file unreadable by the SSH user, so remote.sh runs via sudo.
 echo "==> Deploying $(git rev-parse --short HEAD) on $HOST"
-ssh "$HOST" "sudo -u speaksure git -C $APP_DIR pull --ff-only && bash $APP_DIR/deploy/remote.sh"
+ssh "$HOST" "sudo -u speaksure git -C $APP_DIR pull --ff-only && sudo bash $APP_DIR/deploy/remote.sh"
