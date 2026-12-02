@@ -6,10 +6,12 @@ import {
   CheckCircle,
   ListChecks,
   Mic,
+  Plus,
   RotateCcw,
   Send,
   SkipForward,
   Square,
+  Trash2,
 } from "lucide-react";
 import {
   Alert,
@@ -19,6 +21,8 @@ import {
   Description,
   Input,
   Label,
+  Radio,
+  RadioGroup,
   Spinner,
   TextField,
 } from "@heroui/react";
@@ -35,7 +39,17 @@ interface RecordedAnswer {
   audioBlob: Blob;
 }
 
-type Stage = "welcome" | "setup" | "interview" | "complete";
+type Stage = "welcome" | "questions" | "setup" | "interview" | "complete";
+
+type QuestionSource = "sample" | "custom";
+
+const MAX_QUESTIONS = 5;
+const QUESTION_MAX_LENGTH = 1000;
+
+const SAMPLE_QUESTIONS: string[] = [
+  "Describe a situation where you showed leadership skills.",
+  "Give an example of a goal you set and how you achieved it.",
+];
 
 // Answers are uploaded one by one; analysis starts once the interview is submitted.
 type SubmitState = "idle" | "submitting" | "submitted" | "failed";
@@ -66,17 +80,53 @@ const BehavioralInterview: React.FC = () => {
   const [quota, setQuota] = useState<Quota | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
   const [interviewName, setInterviewName] = useState<string>("");
+  const [questionSource, setQuestionSource] = useState<QuestionSource>("custom");
+  const [customQuestions, setCustomQuestions] = useState<string[]>([""]);
+  const [questions, setQuestions] = useState<string[]>(SAMPLE_QUESTIONS);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Sample behavioral questions
-  const questions: string[] = [
-    "Describe a situation where you showed leadership skills.",
-    "Give an example of a goal you set and how you achieved it.",
-  ];
+  const customQuestionsReady = customQuestions.every(
+    (question) => question.trim().length > 0
+  );
+
+  const confirmQuestions = (): void => {
+    const chosen =
+      questionSource === "sample"
+        ? [...SAMPLE_QUESTIONS]
+        : customQuestions.map((question) => question.trim());
+    if (
+      chosen.length === 0 ||
+      chosen.length > MAX_QUESTIONS ||
+      chosen.some((question) => question.length === 0)
+    ) {
+      return;
+    }
+    setQuestions(chosen);
+    setCurrentQuestion(0);
+    setStage("setup");
+  };
+
+  const updateCustomQuestion = (index: number, value: string): void => {
+    setCustomQuestions((prev) =>
+      prev.map((question, i) => (i === index ? value : question))
+    );
+  };
+
+  const addCustomQuestion = (): void => {
+    setCustomQuestions((prev) =>
+      prev.length >= MAX_QUESTIONS ? prev : [...prev, ""]
+    );
+  };
+
+  const removeCustomQuestion = (index: number): void => {
+    setCustomQuestions((prev) =>
+      prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)
+    );
+  };
 
   const fetchQuota = useCallback(async (): Promise<void> => {
     try {
@@ -350,6 +400,9 @@ const BehavioralInterview: React.FC = () => {
     setRecordedChunks([]);
     setSubmitState("idle");
     setInterviewName("");
+    setQuestionSource("custom");
+    setCustomQuestions([""]);
+    setQuestions([...SAMPLE_QUESTIONS]);
     if (stream) {
       stream.getTracks().forEach((track) => track.stop());
       setStream(null);
@@ -370,9 +423,9 @@ const BehavioralInterview: React.FC = () => {
                 Behavioral Interview
               </Card.Title>
               <Card.Description className="text-base">
-                Hi {user?.name.split(" ")[0]}! This interview has{" "}
-                {questions.length} behavioral questions.
-                You'll record your answers using your camera and microphone.
+                Hi {user?.name.split(" ")[0]}! Name this session, choose your
+                questions, then record your answers with your camera and
+                microphone.
               </Card.Description>
             </Card.Header>
 
@@ -456,14 +509,139 @@ const BehavioralInterview: React.FC = () => {
                   <Button
                     fullWidth
                     size="lg"
-                    onPress={() => setStage("setup")}
+                    onPress={() => setStage("questions")}
                     isDisabled={quota === null || !interviewName.trim()}
                   >
-                    Start interview
+                    Choose questions
                   </Button>
                 </>
               )}
             </Card.Content>
+          </Card>
+        </PageContainer>
+      )}
+
+      {stage === "questions" && (
+        <PageContainer className="flex justify-center">
+          <Card className="w-full max-w-2xl gap-6 p-8">
+            <Card.Header className="gap-1">
+              <Card.Title className="text-3xl font-semibold tracking-tight">
+                Choose your questions
+              </Card.Title>
+              <Card.Description className="text-base">
+                Write up to {MAX_QUESTIONS} of your own, or use the two sample
+                questions.
+              </Card.Description>
+            </Card.Header>
+
+            <Card.Content className="gap-6">
+              <RadioGroup
+                name="questionSource"
+                variant="secondary"
+                value={questionSource}
+                onChange={(value) => {
+                  if (value === "sample" || value === "custom") {
+                    setQuestionSource(value);
+                  }
+                }}
+              >
+                <Label>Question set</Label>
+                <Radio value="custom">
+                  <Radio.Content>
+                    <Radio.Control>
+                      <Radio.Indicator />
+                    </Radio.Control>
+                    My own questions
+                  </Radio.Content>
+                  <Description>
+                    Write between 1 and {MAX_QUESTIONS} questions.
+                  </Description>
+                </Radio>
+                <Radio value="sample">
+                  <Radio.Content>
+                    <Radio.Control>
+                      <Radio.Indicator />
+                    </Radio.Control>
+                    Sample questions
+                  </Radio.Content>
+                  <Description>
+                    Two ready-made behavioral questions.
+                  </Description>
+                </Radio>
+              </RadioGroup>
+
+              {questionSource === "sample" ? (
+                <ol className="space-y-3">
+                  {SAMPLE_QUESTIONS.map((question, index) => (
+                    <li
+                      key={question}
+                      className="flex items-center gap-3 rounded-2xl bg-surface-secondary p-4"
+                    >
+                      <span className="w-4 shrink-0 text-center text-base font-semibold leading-none text-accent">
+                        {index + 1}
+                      </span>
+                      <span className="leading-6">{question}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {customQuestions.map((question, index) => (
+                    <div key={index} className="flex items-end gap-2">
+                      <TextField
+                        isRequired
+                        fullWidth
+                        variant="secondary"
+                        name={`question-${index}`}
+                        maxLength={QUESTION_MAX_LENGTH}
+                        value={question}
+                        onChange={(value) => updateCustomQuestion(index, value)}
+                      >
+                        <Label>Question {index + 1}</Label>
+                        <Input placeholder="What would you like to be asked?" />
+                      </TextField>
+                      {customQuestions.length > 1 && (
+                        <Button
+                          isIconOnly
+                          variant="ghost"
+                          aria-label={`Remove question ${index + 1}`}
+                          onPress={() => removeCustomQuestion(index)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between gap-3">
+                    <Button
+                      variant="outline"
+                      onPress={addCustomQuestion}
+                      isDisabled={customQuestions.length >= MAX_QUESTIONS}
+                    >
+                      <Plus className="size-4" />
+                      Add question
+                    </Button>
+                    <span className="text-sm text-muted">
+                      {customQuestions.length} of {MAX_QUESTIONS}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </Card.Content>
+
+            <Card.Footer className="justify-between">
+              <Button variant="ghost" onPress={() => setStage("welcome")}>
+                Back
+              </Button>
+              <Button
+                onPress={confirmQuestions}
+                isDisabled={
+                  questionSource === "custom" && !customQuestionsReady
+                }
+              >
+                Continue
+              </Button>
+            </Card.Footer>
           </Card>
         </PageContainer>
       )}
