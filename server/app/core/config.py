@@ -9,10 +9,10 @@ APP_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = APP_DIR / "models"
 
 # The wav2vec2 ONNX export is over GitHub's file size limit, so it is hosted on
-# the Hugging Face Hub, pinned to a commit so every deploy gets the same bytes.
-# `python -m app.manage fetch-model` downloads it into MODELS_DIR.
+# the Hugging Face Hub. `python -m app.manage fetch-model` keeps MODELS_DIR in
+# step with the latest upload on this branch, downloading only when it changed.
 EMBEDDER_HF_REPO = "thedetonator/speaksure-wav2vec2-onnx"
-EMBEDDER_HF_REVISION = "331afca704830c445b34e6195675bb01fe6b30a5"
+EMBEDDER_HF_BRANCH = "main"
 EMBEDDER_HF_FILE = "wav2vec2_embedder.onnx"
 
 DEV_SECRET = "dev-insecure-change-me"
@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     gemini_api_key: str
     gemini_model: str = "gemini-2.5-flash"
 
-    # ONNX exports from notebooks/onnx_conversion.ipynb, in app/models/.
+    # ONNX models in app/models/ (the embedder comes from fetch-model).
     embedder_model_file: str = "wav2vec2_embedder.onnx"
     classifier_model_file: str = "confidence_classifier.onnx"
     sample_rate: int = 16000

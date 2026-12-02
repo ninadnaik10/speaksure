@@ -12,9 +12,9 @@ from typing import get_args
 from pymongo import MongoClient
 
 from app.core.config import (
+    EMBEDDER_HF_BRANCH,
     EMBEDDER_HF_FILE,
     EMBEDDER_HF_REPO,
-    EMBEDDER_HF_REVISION,
     MODELS_DIR,
     get_settings,
 )
@@ -37,16 +37,19 @@ def set_role(email: str, role: str) -> int:
 
 
 def fetch_model() -> int:
-    """Download the pinned wav2vec2 ONNX export; a no-op when it is already current."""
+    """Download the wav2vec2 ONNX export if the Hugging Face copy changed."""
     from huggingface_hub import hf_hub_download
 
-    path = hf_hub_download(
+    local = MODELS_DIR / EMBEDDER_HF_FILE
+    before = local.stat().st_mtime_ns if local.exists() else None
+    hf_hub_download(
         repo_id=EMBEDDER_HF_REPO,
         filename=EMBEDDER_HF_FILE,
-        revision=EMBEDDER_HF_REVISION,
+        revision=EMBEDDER_HF_BRANCH,
         local_dir=MODELS_DIR,
     )
-    print(f"{EMBEDDER_HF_FILE} at {EMBEDDER_HF_REVISION[:12]} is ready: {path}")
+    changed = before is None or local.stat().st_mtime_ns != before
+    print(f"{EMBEDDER_HF_FILE}: {'downloaded new version' if changed else 'already up to date'}")
     return 0
 
 

@@ -13,8 +13,7 @@ PyJWT==2.10.1
 # Data
 pymongo==4.15.3
 
-# Audio + ML (ONNX models; the PyTorch/Keras originals and the tools that
-# convert them are in requirements-convert.txt)
+# Audio + ML (ONNX models)
 numpy==2.2.6
 soundfile==0.13.1
 onnxruntime==1.23.2

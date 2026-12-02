@@ -48,18 +48,15 @@ speaksure-interview/
 │   │   │   ├── config.py            # Settings (pydantic-settings)
 │   │   │   └── audio.py             # Upload streaming + ffmpeg normalisation
 │   │   ├── models/                  # ML artifacts
-│   │   │   ├── wav2vec2_embedder*.onnx      # wav2vec2 feature extractor (ONNX)
+│   │   │   ├── wav2vec2_embedder.onnx       # wav2vec2 feature extractor (from Hugging Face)
 │   │   │   ├── confidence_classifier.onnx   # Scaler + MLP (ONNX)
-│   │   │   ├── trained_model.h5     # Original Keras MLP (source for the ONNX export)
+│   │   │   ├── trained_model.h5     # Original Keras MLP
 │   │   │   └── scaler.pkl           # Original feature scaler
 │   │   └── main.py                  # ASGI application factory
-│   ├── notebooks/
-│   │   └── onnx_conversion.ipynb    # ONNX export + accuracy check against the originals
 │   ├── requirements.txt             # Python dependencies
-│   ├── requirements-convert.txt     # Extra dependencies for the conversion notebook
 │   └── run.py                       # Development entry point
 │
-├── deploy/                          # systemd unit, nginx site, deploy script
+├── deploy/                          # deploy.sh (run locally), remote.sh, systemd unit, nginx site
 └── DEPLOYMENT.md                    # Oracle Cloud ARM hosting guide
 ```
 
@@ -121,18 +118,18 @@ cd speaksure-interview
 cd server
 
 # Create and activate virtual environment
-python3 -m venv venv
-source venv/bin/activate  # On macOS/Linux
+python3 -m venv .venv
+source .venv/bin/activate  # On macOS/Linux
 # OR
-venv\Scripts\activate  # On Windows
+.venv\Scripts\activate  # On Windows
 
 # Install dependencies
 pip install -r requirements.txt
 
 # Download the wav2vec2 ONNX model (378 MB, too large for git) from the private
-# huggingface.co/thedetonator/speaksure-wav2vec2-onnx repo, at the commit pinned
-# in app/core/config.py. Needs `hf auth login` (or HF_TOKEN) with read access.
-# deploy/deploy.sh runs this on every deploy.
+# huggingface.co/thedetonator/speaksure-wav2vec2-onnx repo (latest on main).
+# Needs `hf auth login` (or HF_TOKEN) with read access. Re-running it only
+# downloads when the file on Hugging Face changed; every deploy runs it.
 python -m app.manage fetch-model
 
 # Create .env file in the server directory
@@ -171,7 +168,7 @@ yarn install
 ```bash
 # From the server directory with virtual environment activated
 cd server
-source venv/bin/activate  # Activate venv if not already active
+source .venv/bin/activate  # Activate venv if not already active
 python run.py
 ```
 

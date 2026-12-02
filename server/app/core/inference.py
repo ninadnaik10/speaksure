@@ -1,6 +1,8 @@
 """Confidence scoring with the ONNX exports of wav2vec2 and the MLP classifier.
 
-Both graphs are produced by notebooks/onnx_conversion.ipynb:
+Both were exported from the original PyTorch wav2vec2 and Keras MLP. The
+embedder is fetched from Hugging Face (`python -m app.manage fetch-model`);
+the classifier is committed in app/models/.
 
 - the embedder takes raw 16 kHz mono audio, applies wav2vec2's zero-mean /
   unit-variance input normalisation, and returns the mean-pooled last hidden

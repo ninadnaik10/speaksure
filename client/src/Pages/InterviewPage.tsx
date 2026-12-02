@@ -696,11 +696,9 @@ const BehavioralInterview: React.FC = () => {
                 <StatCard label="Total questions" value={questions.length} />
               </div>
 
-              {quota && (
+              {quota && quota.limit !== null && (
                 <p className="text-center text-sm text-muted">
-                  {quota.limit === null
-                    ? "Your account has unlimited interviews."
-                    : limitReached
+                  {limitReached
                     ? `You've used all ${quota.limit} interviews on your account.`
                     : `${quota.limit - quota.used} of ${quota.limit} interviews left on your account.`}
                 </p>
