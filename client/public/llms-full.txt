@@ -1,0 +1,29 @@
+# SpeakSure
+
+> SpeakSure is an AI interview practice app that records your answers to behavioral questions and analyzes how you say them: confidence, pace, and filler words. You enable a camera and microphone, record at your own pace, then open the results to see scores and feedback on what to work on.
+
+SpeakSure is a web app for practicing behavioral interviews. A signed-in user records spoken answers. The server scores confidence from speech, transcribes the answer, and writes feedback. The hiring-research version of the confidence model is described on https://ninadnaik.me/.
+
+## What it does
+- Records answers to behavioral questions.
+- Scores how confident the speaker sounds.
+- Tracks speaking rate, word count, and filler words in the transcript.
+- Writes specific suggestions on the structure of each response.
+
+## How it works
+1. Enable a camera and microphone and check levels.
+2. Record answers at your own pace.
+3. Open the results dashboard for scores and feedback.
+
+## Links
+- Website: https://speaksure.ninadnaik.me/
+- Sign up: https://speaksure.ninadnaik.me/signup
+- Log in: https://speaksure.ninadnaik.me/login
+- Source: https://github.com/ninadnaik10/speaksure
+- Author: https://ninadnaik.me/
+- Author profile text: https://ninadnaik.me/llms.txt
+
+## Stack
+TypeScript, React, Vite, Python, FastAPI, MongoDB. Confidence scoring uses wav2vec2 embeddings and an MLP. Transcription uses AssemblyAI. Feedback uses Gemini.
+
+No callable A2A or MCP agent is advertised on this host.

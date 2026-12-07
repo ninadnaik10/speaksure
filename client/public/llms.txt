@@ -1,0 +1,16 @@
+# SpeakSure
+
+> SpeakSure is an AI interview practice app. It records behavioral answers and scores confidence, pace, and filler words so you know what to practice next.
+
+## Product
+- [SpeakSure](https://speaksure.ninadnaik.me/): Practice behavioral interviews and review confidence, pace, and filler-word feedback.
+- [Full description](https://speaksure.ninadnaik.me/llms-full.txt): Complete plain-text reference.
+- [Sign up](https://speaksure.ninadnaik.me/signup): Create an account.
+- [Log in](https://speaksure.ninadnaik.me/login): Open an existing account.
+
+## Source
+- [GitHub](https://github.com/ninadnaik10/speaksure): Public source code.
+- [Author](https://ninadnaik.me/): Ninad Naik.
+
+## Related
+- [Research](https://ninadnaik.me/): The confidence-scoring work is described on the author's portfolio.

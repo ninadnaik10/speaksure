@@ -67,9 +67,11 @@ const HomePage: React.FC = () => {
           {user ? `Welcome back, ${user.name.split(" ")[0]}.` : "Speak with confidence in every interview."}
         </h1>
         <p className="max-w-2xl text-lg text-muted">
-          SpeakSure records your answers to behavioral questions and analyzes
-          how you say them (confidence, pace, and filler words) so you know
-          exactly what to work on.
+          SpeakSure is an AI interview practice app that records your answers
+          to behavioral questions and analyzes how you say them: confidence,
+          pace, and filler words. You enable a camera and microphone, record at
+          your own pace, then open the results to see scores and feedback on
+          what to work on.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           {user ? (

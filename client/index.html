@@ -2,12 +2,99 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- <link rel="icon" type="image/svg+xml" href="/vite.svg" />/ -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SpeakSure</title>
+    <title>Speak with Confidence in Every Interview | SpeakSure</title>
+    <meta
+      name="description"
+      content="SpeakSure records behavioral interview answers and scores confidence, pace, and filler words so you know what to practice next."
+    />
+    <link rel="canonical" href="https://speaksure.ninadnaik.me/" />
+    <link rel="icon" href="/vite.svg" type="image/svg+xml" />
+    <link rel="describedby" type="text/plain" href="/llms.txt" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://speaksure.ninadnaik.me/" />
+    <meta property="og:title" content="Speak with Confidence in Every Interview | SpeakSure" />
+    <meta
+      property="og:description"
+      content="SpeakSure records behavioral interview answers and scores confidence, pace, and filler words so you know what to practice next."
+    />
+    <meta property="og:site_name" content="SpeakSure" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Speak with Confidence in Every Interview | SpeakSure" />
+    <meta
+      name="twitter:description"
+      content="SpeakSure records behavioral interview answers and scores confidence, pace, and filler words so you know what to practice next."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "@id": "https://speaksure.ninadnaik.me/#app",
+            "name": "SpeakSure",
+            "url": "https://speaksure.ninadnaik.me/",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web",
+            "description": "SpeakSure is an AI interview practice app that records your answers to behavioral questions and analyzes how you say them: confidence, pace, and filler words. You enable a camera and microphone, record at your own pace, then open the results to see scores and feedback on what to work on.",
+            "author": { "@id": "https://ninadnaik.me/#person" },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "SoftwareSourceCode",
+            "@id": "https://speaksure.ninadnaik.me/#source",
+            "name": "SpeakSure",
+            "codeRepository": "https://github.com/ninadnaik10/speaksure",
+            "programmingLanguage": ["TypeScript", "Python"],
+            "author": { "@id": "https://ninadnaik.me/#person" },
+            "url": "https://github.com/ninadnaik10/speaksure"
+          },
+          {
+            "@type": "BreadcrumbList",
+            "@id": "https://speaksure.ninadnaik.me/#breadcrumbs",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Ninad Naik",
+                "item": "https://ninadnaik.me/"
+              },
+              {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "SpeakSure",
+                "item": "https://speaksure.ninadnaik.me/"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
+    <div id="root">
+      <main>
+        <p>AI-powered interview practice</p>
+        <h1>Speak with confidence in every interview.</h1>
+        <p>
+          SpeakSure is an AI interview practice app that records your answers
+          to behavioral questions and analyzes how you say them: confidence,
+          pace, and filler words. You enable a camera and microphone, record at
+          your own pace, then open the results to see scores and feedback on
+          what to work on.
+        </p>
+        <nav>
+          <a href="/signup">Get started free</a>
+          <a href="/login">Log in</a>
+          <a href="https://github.com/ninadnaik10/speaksure">Source code</a>
+          <a href="https://ninadnaik.me/">Ninad Naik</a>
+        </nav>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,0 +1,11 @@
+{
+  "name": "SpeakSure",
+  "description": "Public product resources. No callable A2A or MCP agents are advertised.",
+  "agents": [],
+  "resources": {
+    "profile": "https://speaksure.ninadnaik.me/llms.txt",
+    "fullProfile": "https://speaksure.ninadnaik.me/llms-full.txt",
+    "website": "https://speaksure.ninadnaik.me/",
+    "catalog": "https://speaksure.ninadnaik.me/.well-known/ai-catalog.json"
+  }
+}

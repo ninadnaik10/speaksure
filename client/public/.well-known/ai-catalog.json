@@ -1,0 +1,31 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "SpeakSure",
+    "identifier": "https://speaksure.ninadnaik.me/"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:speaksure.ninadnaik.me:product:index",
+      "displayName": "SpeakSure product summary",
+      "type": "text/plain",
+      "url": "https://speaksure.ninadnaik.me/llms.txt",
+      "description": "What SpeakSure is, who it is for, and where the source lives.",
+      "representativeQueries": [
+        "What is SpeakSure?",
+        "How does SpeakSure score interview answers?"
+      ]
+    },
+    {
+      "identifier": "urn:air:speaksure.ninadnaik.me:product:full",
+      "displayName": "SpeakSure full description",
+      "type": "text/plain",
+      "url": "https://speaksure.ninadnaik.me/llms-full.txt",
+      "description": "Complete plain-text description of the SpeakSure interview practice app.",
+      "representativeQueries": [
+        "Summarize the SpeakSure interview practice app.",
+        "What stack does SpeakSure use?"
+      ]
+    }
+  ]
+}
