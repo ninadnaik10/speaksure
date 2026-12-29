@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   ReactNode,
 } from "react";
@@ -68,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => saveSession(null), []);
 
-  const authenticate = async (path: string, body: object) => {
+  const authenticate = useCallback(async (path: string, body: object) => {
     const response = await fetch(apiUrl(path), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -76,13 +77,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     if (!response.ok) throw new Error(await errorMessage(response));
     saveSession((await response.json()) as Session);
-  };
+  }, []);
 
-  const login = (email: string, password: string) =>
-    authenticate("auth/login", { email, password });
+  const login = useCallback(
+    (email: string, password: string) =>
+      authenticate("auth/login", { email, password }),
+    [authenticate]
+  );
 
-  const signup = (name: string, email: string, password: string) =>
-    authenticate("auth/signup", { name, email, password });
+  const signup = useCallback(
+    (name: string, email: string, password: string) =>
+      authenticate("auth/signup", { name, email, password }),
+    [authenticate]
+  );
 
   const authFetch = useCallback(
     async (path: string, init: FetchInit = {}) => {
@@ -102,19 +109,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user: session?.user ?? null,
-        login,
-        signup,
-        signOut,
-        authFetch,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user: session?.user ?? null,
+      login,
+      signup,
+      signOut,
+      authFetch,
+    }),
+    [session, login, signup, signOut, authFetch]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthState {

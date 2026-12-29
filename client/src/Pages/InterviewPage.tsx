@@ -43,6 +43,11 @@ type Stage = "welcome" | "questions" | "setup" | "interview" | "complete";
 
 type QuestionSource = "sample" | "custom";
 
+interface CustomQuestion {
+  id: string;
+  text: string;
+}
+
 const MAX_QUESTIONS = 5;
 const QUESTION_MAX_LENGTH = 1000;
 
@@ -50,6 +55,11 @@ const SAMPLE_QUESTIONS: string[] = [
   "Describe a situation where you showed leadership skills.",
   "Give an example of a goal you set and how you achieved it.",
 ];
+
+const newCustomQuestion = (): CustomQuestion => ({
+  id: crypto.randomUUID(),
+  text: "",
+});
 
 // Answers are uploaded one by one; analysis starts once the interview is submitted.
 type SubmitState = "idle" | "submitting" | "submitted" | "failed";
@@ -60,90 +70,16 @@ interface Quota {
   limit: number | null;
 }
 
-const BehavioralInterview: React.FC = () => {
-  const navigate = useNavigate();
-  const { user, authFetch } = useAuth();
-  const [stage, setStage] = useState<Stage>("welcome");
-  const [currentQuestion, setCurrentQuestion] = useState<number>(0);
-  const [isRecording, setIsRecording] = useState<boolean>(false);
-  const [recordedAnswers, setRecordedAnswers] = useState<RecordedAnswer[]>([]);
+// Owns the camera/microphone stream, its preview and the audio level meter.
+const useMediaPreview = (stage: Stage) => {
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(
-    null
-  );
-  const [recordedChunks, setRecordedChunks] = useState<Blob[]>([]);
   const [permissionGranted, setPermissionGranted] = useState<boolean>(false);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [recordedMimeType, setRecordedMimeType] = useState<string>("");
-  const [interviewId, setInterviewId] = useState<string>("");
   const [cameraError, setCameraError] = useState<string>("");
-  const [quota, setQuota] = useState<Quota | null>(null);
-  const [submitState, setSubmitState] = useState<SubmitState>("idle");
-  const [interviewName, setInterviewName] = useState<string>("");
-  const [questionSource, setQuestionSource] = useState<QuestionSource>("custom");
-  const [customQuestions, setCustomQuestions] = useState<string[]>([""]);
-  const [questions, setQuestions] = useState<string[]>(SAMPLE_QUESTIONS);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  const customQuestionsReady = customQuestions.every(
-    (question) => question.trim().length > 0
-  );
-
-  const confirmQuestions = (): void => {
-    const chosen =
-      questionSource === "sample"
-        ? [...SAMPLE_QUESTIONS]
-        : customQuestions.map((question) => question.trim());
-    if (
-      chosen.length === 0 ||
-      chosen.length > MAX_QUESTIONS ||
-      chosen.some((question) => question.length === 0)
-    ) {
-      return;
-    }
-    setQuestions(chosen);
-    setCurrentQuestion(0);
-    setStage("setup");
-  };
-
-  const updateCustomQuestion = (index: number, value: string): void => {
-    setCustomQuestions((prev) =>
-      prev.map((question, i) => (i === index ? value : question))
-    );
-  };
-
-  const addCustomQuestion = (): void => {
-    setCustomQuestions((prev) =>
-      prev.length >= MAX_QUESTIONS ? prev : [...prev, ""]
-    );
-  };
-
-  const removeCustomQuestion = (index: number): void => {
-    setCustomQuestions((prev) =>
-      prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)
-    );
-  };
-
-  const fetchQuota = useCallback(async (): Promise<void> => {
-    try {
-      const response = await authFetch("interviews/quota");
-      if (response.ok) setQuota(await response.json());
-    } catch (err) {
-      console.error("Error fetching interview quota:", err);
-    }
-  }, [authFetch]);
-
-  // Refresh on arrival and after each interview, when the count may change.
-  useEffect(() => {
-    if (stage === "welcome" || stage === "complete") fetchQuota();
-  }, [stage, fetchQuota]);
-
-  const limitReached =
-    quota !== null && quota.limit !== null && quota.used >= quota.limit;
 
   useEffect(() => {
     return () => {
@@ -219,7 +155,6 @@ const BehavioralInterview: React.FC = () => {
       audioContextRef.current = audioContext;
       analyserRef.current = analyser;
 
-      setInterviewId(crypto.randomUUID());
       visualizeAudio();
     } catch (err) {
       console.error("Error accessing media devices:", err);
@@ -262,6 +197,91 @@ const BehavioralInterview: React.FC = () => {
     draw();
   };
 
+  const stopCamera = (): void => {
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      setStream(null);
+    }
+    setPermissionGranted(false);
+  };
+
+  return {
+    stream,
+    permissionGranted,
+    cameraError,
+    videoRef,
+    canvasRef,
+    startCamera,
+    stopCamera,
+  };
+};
+
+const BehavioralInterview: React.FC = () => {
+  const { authFetch } = useAuth();
+  const [stage, setStage] = useState<Stage>("welcome");
+  const [currentQuestion, setCurrentQuestion] = useState<number>(0);
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordedAnswers, setRecordedAnswers] = useState<RecordedAnswer[]>([]);
+  const [recordedChunks, setRecordedChunks] = useState<Blob[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const [submitState, setSubmitState] = useState<SubmitState>("idle");
+  const [interviewName, setInterviewName] = useState<string>("");
+  const [questionSource, setQuestionSource] = useState<QuestionSource>("custom");
+  const [customQuestions, setCustomQuestions] = useState<CustomQuestion[]>(
+    () => [newCustomQuestion()]
+  );
+  const [questions, setQuestions] = useState<string[]>(SAMPLE_QUESTIONS);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedMimeTypeRef = useRef<string>("");
+  const interviewIdRef = useRef<string>("");
+
+  const {
+    stream,
+    permissionGranted,
+    cameraError,
+    videoRef,
+    canvasRef,
+    startCamera,
+    stopCamera,
+  } = useMediaPreview(stage);
+
+  const confirmQuestions = (): void => {
+    const chosen =
+      questionSource === "sample"
+        ? [...SAMPLE_QUESTIONS]
+        : customQuestions.map(({ text }) => text.trim());
+    if (
+      chosen.length === 0 ||
+      chosen.length > MAX_QUESTIONS ||
+      chosen.some((question) => question.length === 0)
+    ) {
+      return;
+    }
+    interviewIdRef.current = crypto.randomUUID();
+    setQuestions(chosen);
+    setCurrentQuestion(0);
+    setStage("setup");
+  };
+
+  const fetchQuota = useCallback(async (): Promise<void> => {
+    try {
+      const response = await authFetch("interviews/quota");
+      if (response.ok) setQuota(await response.json());
+    } catch (err) {
+      console.error("Error fetching interview quota:", err);
+    }
+  }, [authFetch]);
+
+  // Refresh on arrival and after each interview, when the count may change.
+  useEffect(() => {
+    if (stage === "welcome" || stage === "complete") fetchQuota();
+  }, [stage, fetchQuota]);
+
+  const limitReached =
+    quota !== null && quota.limit !== null && quota.used >= quota.limit;
+
   const startRecording = (): void => {
     if (!stream) return;
     setRecordedChunks([]);
@@ -280,7 +300,7 @@ const BehavioralInterview: React.FC = () => {
     const options = mimeType ? { mimeType } : {};
     const recorder = new MediaRecorder(stream, options);
 
-    setRecordedMimeType(recorder.mimeType);
+    recordedMimeTypeRef.current = recorder.mimeType;
 
     recorder.ondataavailable = (e: BlobEvent) => {
       if (e.data.size > 0) {
@@ -289,11 +309,12 @@ const BehavioralInterview: React.FC = () => {
     };
 
     recorder.start();
-    setMediaRecorder(recorder);
+    mediaRecorderRef.current = recorder;
     setIsRecording(true);
   };
 
   const stopRecording = (): void => {
+    const mediaRecorder = mediaRecorderRef.current;
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       mediaRecorder.stop();
       setIsRecording(false);
@@ -308,7 +329,7 @@ const BehavioralInterview: React.FC = () => {
 
     setIsSubmitting(true);
 
-    const mimeType = recordedMimeType || "audio/webm";
+    const mimeType = recordedMimeTypeRef.current || "audio/webm";
     const blob = new Blob(recordedChunks, { type: mimeType });
 
     let extension = "webm";
@@ -327,7 +348,7 @@ const BehavioralInterview: React.FC = () => {
     formData.append("interview_name", interviewName.trim());
 
     try {
-      const response = await authFetch(`interviews/${interviewId}/answers`, {
+      const response = await authFetch(`interviews/${interviewIdRef.current}/answers`, {
         method: "POST",
         body: formData,
       });
@@ -381,7 +402,7 @@ const BehavioralInterview: React.FC = () => {
 
     setSubmitState("submitting");
     try {
-      const response = await authFetch(`interviews/${interviewId}/submit`, {
+      const response = await authFetch(`interviews/${interviewIdRef.current}/submit`, {
         method: "POST",
       });
       if (!response.ok) throw new Error("Failed to submit interview");
@@ -401,509 +422,690 @@ const BehavioralInterview: React.FC = () => {
     setSubmitState("idle");
     setInterviewName("");
     setQuestionSource("custom");
-    setCustomQuestions([""]);
+    setCustomQuestions([newCustomQuestion()]);
     setQuestions([...SAMPLE_QUESTIONS]);
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-      setStream(null);
-    }
-    setPermissionGranted(false);
+    stopCamera();
   };
 
   return (
     <>
       {stage === "welcome" && (
-        <PageContainer className="flex justify-center">
-          <Card className="w-full max-w-2xl gap-6 p-8">
-            <Card.Header className="items-center gap-2 text-center">
-              <IconTile size="lg">
-                <Camera className="size-7" />
-              </IconTile>
-              <Card.Title className="mt-2 text-3xl font-semibold tracking-tight">
-                Behavioral Interview
+        <WelcomeStage
+          quota={quota}
+          limitReached={limitReached}
+          interviewName={interviewName}
+          onInterviewNameChange={setInterviewName}
+          onContinue={() => setStage("questions")}
+        />
+      )}
+
+      {stage === "questions" && (
+        <QuestionsStage
+          questionSource={questionSource}
+          setQuestionSource={setQuestionSource}
+          customQuestions={customQuestions}
+          setCustomQuestions={setCustomQuestions}
+          onBack={() => setStage("welcome")}
+          onContinue={confirmQuestions}
+        />
+      )}
+
+      {stage === "setup" && (
+        <SetupStage
+          videoRef={videoRef}
+          canvasRef={canvasRef}
+          permissionGranted={permissionGranted}
+          cameraError={cameraError}
+          onEnableCamera={startCamera}
+          onContinue={() => setStage("interview")}
+        />
+      )}
+
+      {stage === "interview" && (
+        <RecordingStage
+          videoRef={videoRef}
+          canvasRef={canvasRef}
+          questions={questions}
+          currentQuestion={currentQuestion}
+          answeredCount={recordedAnswers.length}
+          hasRecording={recordedChunks.length > 0}
+          isRecording={isRecording}
+          isSubmitting={isSubmitting}
+          onStartRecording={startRecording}
+          onStopRecording={stopRecording}
+          onSubmit={submitAnswer}
+          onSkip={skipQuestion}
+        />
+      )}
+
+      {stage === "complete" && (
+        <CompleteStage
+          submitState={submitState}
+          answeredCount={recordedAnswers.length}
+          questionCount={questions.length}
+          quota={quota}
+          limitReached={limitReached}
+          onRetry={() => finishInterview(recordedAnswers.length)}
+          onRestart={resetInterview}
+        />
+      )}
+    </>
+  );
+};
+
+const WelcomeStage: React.FC<{
+  quota: Quota | null;
+  limitReached: boolean;
+  interviewName: string;
+  onInterviewNameChange: (name: string) => void;
+  onContinue: () => void;
+}> = ({
+  quota,
+  limitReached,
+  interviewName,
+  onInterviewNameChange,
+  onContinue,
+}) => {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  return (
+    <PageContainer className="flex justify-center">
+      <Card className="w-full max-w-2xl gap-6 p-8">
+        <Card.Header className="items-center gap-2 text-center">
+          <IconTile size="lg">
+            <Camera className="size-7" />
+          </IconTile>
+          <Card.Title className="mt-2 text-3xl font-semibold tracking-tight">
+            Behavioral Interview
+          </Card.Title>
+          <Card.Description className="text-base">
+            Hi {user?.name.split(" ")[0]}! Name this session, choose your
+            questions, then record your answers with your camera and
+            microphone.
+          </Card.Description>
+        </Card.Header>
+
+        <Card.Content className="gap-6">
+          <Card variant="secondary">
+            <Card.Header>
+              <Card.Title className="flex items-center gap-2 font-semibold">
+                <ListChecks className="size-4 text-accent" />
+                Before you begin
               </Card.Title>
-              <Card.Description className="text-base">
-                Hi {user?.name.split(" ")[0]}! Name this session, choose your
-                questions, then record your answers with your camera and
-                microphone.
-              </Card.Description>
             </Card.Header>
+            <Card.Content>
+              <ul className="space-y-2 text-sm">
+                {[
+                  "Find a quiet, well-lit place",
+                  "Allow camera and microphone access when prompted",
+                  "Take a moment to think before answering",
+                  "Speak clearly and give specific examples",
+                ].map((tip) => (
+                  <li key={tip} className="flex items-start gap-2">
+                    <CheckCircle className="mt-0.5 size-4 shrink-0 text-success" />
+                    <span>{tip}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card.Content>
+          </Card>
 
-            <Card.Content className="gap-6">
-              <Card variant="secondary">
-                <Card.Header>
-                  <Card.Title className="flex items-center gap-2 font-semibold">
-                    <ListChecks className="size-4 text-accent" />
-                    Before you begin
-                  </Card.Title>
-                </Card.Header>
-                <Card.Content>
-                  <ul className="space-y-2 text-sm">
-                    {[
-                      "Find a quiet, well-lit place",
-                      "Allow camera and microphone access when prompted",
-                      "Take a moment to think before answering",
-                      "Speak clearly and give specific examples",
-                    ].map((tip) => (
-                      <li key={tip} className="flex items-start gap-2">
-                        <CheckCircle className="mt-0.5 size-4 shrink-0 text-success" />
-                        <span>{tip}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </Card.Content>
-              </Card>
+          {quota && (
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted">Interviews on your account</span>
+              <Chip
+                size="sm"
+                variant="soft"
+                color={limitReached ? "danger" : "accent"}
+              >
+                {quota.limit === null
+                  ? "Unlimited"
+                  : `${Math.max(quota.limit - quota.used, 0)} of ${quota.limit} left`}
+              </Chip>
+            </div>
+          )}
 
-              {quota && (
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted">Interviews on your account</span>
-                  <Chip
-                    size="sm"
-                    variant="soft"
-                    color={limitReached ? "danger" : "accent"}
-                  >
-                    {quota.limit === null
-                      ? "Unlimited"
-                      : `${Math.max(quota.limit - quota.used, 0)} of ${quota.limit} left`}
-                  </Chip>
-                </div>
-              )}
+          {limitReached ? (
+            <>
+              <Alert status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Interview limit reached</Alert.Title>
+                  <Alert.Description>
+                    You've used all {quota?.limit} interviews on your
+                    account. Your results are still available.
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+              <Button
+                fullWidth
+                size="lg"
+                onPress={() => navigate("/interview-result")}
+              >
+                View my results
+              </Button>
+            </>
+          ) : (
+            <>
+              <TextField
+                isRequired
+                fullWidth
+                variant="secondary"
+                name="interviewName"
+                maxLength={100}
+                value={interviewName}
+                onChange={onInterviewNameChange}
+              >
+                <Label>Interview name</Label>
+                <Input placeholder="e.g. Mock interview for Acme, round 1" />
+                <Description>
+                  Helps you find this interview on your results page.
+                </Description>
+              </TextField>
+              <Button
+                fullWidth
+                size="lg"
+                onPress={onContinue}
+                isDisabled={quota === null || !interviewName.trim()}
+              >
+                Choose questions
+              </Button>
+            </>
+          )}
+        </Card.Content>
+      </Card>
+    </PageContainer>
+  );
+};
 
-              {limitReached ? (
-                <>
-                  <Alert status="danger">
-                    <Alert.Indicator />
-                    <Alert.Content>
-                      <Alert.Title>Interview limit reached</Alert.Title>
-                      <Alert.Description>
-                        You've used all {quota.limit} interviews on your
-                        account. Your results are still available.
-                      </Alert.Description>
-                    </Alert.Content>
-                  </Alert>
-                  <Button
-                    fullWidth
-                    size="lg"
-                    onPress={() => navigate("/interview-result")}
-                  >
-                    View my results
-                  </Button>
-                </>
-              ) : (
-                <>
+const QuestionsStage: React.FC<{
+  questionSource: QuestionSource;
+  setQuestionSource: (source: QuestionSource) => void;
+  customQuestions: CustomQuestion[];
+  setCustomQuestions: React.Dispatch<React.SetStateAction<CustomQuestion[]>>;
+  onBack: () => void;
+  onContinue: () => void;
+}> = ({
+  questionSource,
+  setQuestionSource,
+  customQuestions,
+  setCustomQuestions,
+  onBack,
+  onContinue,
+}) => {
+  const customQuestionsReady = customQuestions.every(
+    ({ text }) => text.trim().length > 0
+  );
+
+  const updateCustomQuestion = (id: string, text: string): void => {
+    setCustomQuestions((prev) =>
+      prev.map((question) =>
+        question.id === id ? { ...question, text } : question
+      )
+    );
+  };
+
+  const addCustomQuestion = (): void => {
+    setCustomQuestions((prev) =>
+      prev.length >= MAX_QUESTIONS ? prev : [...prev, newCustomQuestion()]
+    );
+  };
+
+  const removeCustomQuestion = (id: string): void => {
+    setCustomQuestions((prev) =>
+      prev.length <= 1 ? prev : prev.filter((question) => question.id !== id)
+    );
+  };
+
+  return (
+    <PageContainer className="flex justify-center">
+      <Card className="w-full max-w-2xl gap-6 p-8">
+        <Card.Header className="gap-1">
+          <Card.Title className="text-3xl font-semibold tracking-tight">
+            Choose your questions
+          </Card.Title>
+          <Card.Description className="text-base">
+            Write up to {MAX_QUESTIONS} of your own, or use the two sample
+            questions.
+          </Card.Description>
+        </Card.Header>
+
+        <Card.Content className="gap-6">
+          <RadioGroup
+            name="questionSource"
+            variant="secondary"
+            value={questionSource}
+            onChange={(value) => {
+              if (value === "sample" || value === "custom") {
+                setQuestionSource(value);
+              }
+            }}
+          >
+            <Label>Question set</Label>
+            <Radio value="custom">
+              <Radio.Content>
+                <Radio.Control>
+                  <Radio.Indicator />
+                </Radio.Control>
+                My own questions
+              </Radio.Content>
+              <Description>
+                Write between 1 and {MAX_QUESTIONS} questions.
+              </Description>
+            </Radio>
+            <Radio value="sample">
+              <Radio.Content>
+                <Radio.Control>
+                  <Radio.Indicator />
+                </Radio.Control>
+                Sample questions
+              </Radio.Content>
+              <Description>
+                Two ready-made behavioral questions.
+              </Description>
+            </Radio>
+          </RadioGroup>
+
+          {questionSource === "sample" ? (
+            <ol className="space-y-3">
+              {SAMPLE_QUESTIONS.map((question, index) => (
+                <li
+                  key={question}
+                  className="flex items-center gap-3 rounded-2xl bg-surface-secondary p-4"
+                >
+                  <span className="w-4 shrink-0 text-center text-base font-semibold leading-none text-accent">
+                    {index + 1}
+                  </span>
+                  <span className="leading-6">{question}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {customQuestions.map(({ id, text }, index) => (
+                <div key={id} className="flex items-end gap-2">
                   <TextField
                     isRequired
                     fullWidth
                     variant="secondary"
-                    name="interviewName"
-                    maxLength={100}
-                    value={interviewName}
-                    onChange={setInterviewName}
+                    name={`question-${index}`}
+                    maxLength={QUESTION_MAX_LENGTH}
+                    value={text}
+                    onChange={(value) => updateCustomQuestion(id, value)}
                   >
-                    <Label>Interview name</Label>
-                    <Input placeholder="e.g. Mock interview for Acme, round 1" />
-                    <Description>
-                      Helps you find this interview on your results page.
-                    </Description>
+                    <Label>Question {index + 1}</Label>
+                    <Input placeholder="What would you like to be asked?" />
                   </TextField>
-                  <Button
-                    fullWidth
-                    size="lg"
-                    onPress={() => setStage("questions")}
-                    isDisabled={quota === null || !interviewName.trim()}
-                  >
-                    Choose questions
-                  </Button>
-                </>
-              )}
-            </Card.Content>
-          </Card>
-        </PageContainer>
-      )}
-
-      {stage === "questions" && (
-        <PageContainer className="flex justify-center">
-          <Card className="w-full max-w-2xl gap-6 p-8">
-            <Card.Header className="gap-1">
-              <Card.Title className="text-3xl font-semibold tracking-tight">
-                Choose your questions
-              </Card.Title>
-              <Card.Description className="text-base">
-                Write up to {MAX_QUESTIONS} of your own, or use the two sample
-                questions.
-              </Card.Description>
-            </Card.Header>
-
-            <Card.Content className="gap-6">
-              <RadioGroup
-                name="questionSource"
-                variant="secondary"
-                value={questionSource}
-                onChange={(value) => {
-                  if (value === "sample" || value === "custom") {
-                    setQuestionSource(value);
-                  }
-                }}
-              >
-                <Label>Question set</Label>
-                <Radio value="custom">
-                  <Radio.Content>
-                    <Radio.Control>
-                      <Radio.Indicator />
-                    </Radio.Control>
-                    My own questions
-                  </Radio.Content>
-                  <Description>
-                    Write between 1 and {MAX_QUESTIONS} questions.
-                  </Description>
-                </Radio>
-                <Radio value="sample">
-                  <Radio.Content>
-                    <Radio.Control>
-                      <Radio.Indicator />
-                    </Radio.Control>
-                    Sample questions
-                  </Radio.Content>
-                  <Description>
-                    Two ready-made behavioral questions.
-                  </Description>
-                </Radio>
-              </RadioGroup>
-
-              {questionSource === "sample" ? (
-                <ol className="space-y-3">
-                  {SAMPLE_QUESTIONS.map((question, index) => (
-                    <li
-                      key={question}
-                      className="flex items-center gap-3 rounded-2xl bg-surface-secondary p-4"
-                    >
-                      <span className="w-4 shrink-0 text-center text-base font-semibold leading-none text-accent">
-                        {index + 1}
-                      </span>
-                      <span className="leading-6">{question}</span>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  {customQuestions.map((question, index) => (
-                    <div key={index} className="flex items-end gap-2">
-                      <TextField
-                        isRequired
-                        fullWidth
-                        variant="secondary"
-                        name={`question-${index}`}
-                        maxLength={QUESTION_MAX_LENGTH}
-                        value={question}
-                        onChange={(value) => updateCustomQuestion(index, value)}
-                      >
-                        <Label>Question {index + 1}</Label>
-                        <Input placeholder="What would you like to be asked?" />
-                      </TextField>
-                      {customQuestions.length > 1 && (
-                        <Button
-                          isIconOnly
-                          variant="ghost"
-                          aria-label={`Remove question ${index + 1}`}
-                          onPress={() => removeCustomQuestion(index)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      )}
-                    </div>
-                  ))}
-                  <div className="flex items-center justify-between gap-3">
+                  {customQuestions.length > 1 && (
                     <Button
-                      variant="outline"
-                      onPress={addCustomQuestion}
-                      isDisabled={customQuestions.length >= MAX_QUESTIONS}
+                      isIconOnly
+                      variant="ghost"
+                      aria-label={`Remove question ${index + 1}`}
+                      onPress={(e) => {
+                        // This row unmounts, so hand focus to the next one.
+                        e.target
+                          .closest("div")
+                          ?.nextElementSibling?.querySelector("button")
+                          ?.focus();
+                        removeCustomQuestion(id);
+                      }}
                     >
-                      <Plus className="size-4" />
-                      Add question
+                      <Trash2 className="size-4" />
                     </Button>
-                    <span className="text-sm text-muted">
-                      {customQuestions.length} of {MAX_QUESTIONS}
-                    </span>
-                  </div>
+                  )}
                 </div>
-              )}
-            </Card.Content>
-
-            <Card.Footer className="justify-between">
-              <Button variant="ghost" onPress={() => setStage("welcome")}>
-                Back
-              </Button>
-              <Button
-                onPress={confirmQuestions}
-                isDisabled={
-                  questionSource === "custom" && !customQuestionsReady
-                }
-              >
-                Continue
-              </Button>
-            </Card.Footer>
-          </Card>
-        </PageContainer>
-      )}
-
-      {stage === "setup" && (
-        <PageContainer className="flex justify-center">
-          <Card className="w-full max-w-4xl gap-6 p-8">
-            <Card.Header className="items-center gap-1 text-center">
-              <Card.Title className="text-3xl font-semibold tracking-tight">
-                Camera & audio setup
-              </Card.Title>
-              <Card.Description className="text-base">
-                Check that you're visible and that the level meter moves when
-                you speak.
-              </Card.Description>
-            </Card.Header>
-
-            <Card.Content className="gap-4">
-              <div className="relative aspect-video overflow-hidden rounded-2xl bg-surface-secondary">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  muted
-                  className="h-full w-full object-cover"
-                />
-                {!permissionGranted && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-surface-secondary">
-                    <div className="text-center text-muted">
-                      <Camera className="mx-auto mb-4 size-16 opacity-50" />
-                      <p className="text-lg">Camera preview will appear here</p>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {cameraError && (
-                <Alert status="warning">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>Camera unavailable</Alert.Title>
-                    <Alert.Description>{cameraError}</Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              <div className="h-20 overflow-hidden rounded-2xl bg-surface-secondary">
-                <canvas
-                  ref={canvasRef}
-                  width="800"
-                  height="80"
-                  className="h-full w-full"
-                />
-              </div>
-            </Card.Content>
-
-            <Card.Footer className="justify-center">
-              {!permissionGranted ? (
-                <Button size="lg" onPress={startCamera}>
-                  <Camera className="size-5" />
-                  Enable camera & microphone
-                </Button>
-              ) : (
-                <Button size="lg" onPress={() => setStage("interview")}>
-                  <CheckCircle className="size-5" />
-                  Continue to interview
-                </Button>
-              )}
-            </Card.Footer>
-          </Card>
-        </PageContainer>
-      )}
-
-      {stage === "interview" && (
-        <PageContainer>
-          <PageHeader
-            title={`Question ${currentQuestion + 1} of ${questions.length}`}
-            description="Record your answer, then submit it for analysis."
-            actions={
-              <Chip color="accent" variant="soft">
-                {recordedAnswers.length} answered
-              </Chip>
-            }
-          />
-
-          <div className="grid gap-6 md:grid-cols-2">
-            <Card className="gap-4">
-              <div className="aspect-video overflow-hidden rounded-2xl bg-surface-secondary">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  muted
-                  className="h-full w-full object-cover"
-                />
-              </div>
-              <div className="h-24 overflow-hidden rounded-2xl bg-surface-secondary">
-                <canvas
-                  ref={canvasRef}
-                  width="800"
-                  height="96"
-                  className="h-full w-full"
-                />
-              </div>
-            </Card>
-
-            <Card className="gap-4">
-              <Card variant="secondary" className="flex-1 p-6">
-                <Card.Header>
-                  <Card.Description className="text-xs font-semibold uppercase tracking-wide">
-                    Your question
-                  </Card.Description>
-                </Card.Header>
-                <Card.Content>
-                  <p className="text-xl leading-relaxed">
-                    {questions[currentQuestion]}
-                  </p>
-                </Card.Content>
-              </Card>
-
-              {!isRecording ? (
+              ))}
+              <div className="flex items-center justify-between gap-3">
                 <Button
-                  fullWidth
-                  size="lg"
-                  variant="danger"
-                  onPress={startRecording}
-                  isDisabled={isSubmitting}
-                >
-                  <Mic className="size-5" />
-                  Start recording answer
-                </Button>
-              ) : (
-                <Button
-                  fullWidth
-                  size="lg"
-                  variant="secondary"
-                  className="animate-pulse"
-                  onPress={stopRecording}
-                >
-                  <Square className="size-5" />
-                  Stop recording
-                </Button>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <Button
-                  size="lg"
-                  onPress={submitAnswer}
-                  isDisabled={recordedChunks.length === 0}
-                  isPending={isSubmitting}
-                >
-                  {!isSubmitting && <Send className="size-5" />}
-                  {isSubmitting ? "Uploading..." : "Submit answer"}
-                </Button>
-                <Button
-                  size="lg"
                   variant="outline"
-                  onPress={skipQuestion}
-                  isDisabled={isSubmitting}
+                  onPress={addCustomQuestion}
+                  isDisabled={customQuestions.length >= MAX_QUESTIONS}
                 >
-                  <SkipForward className="size-5" />
-                  Skip question
+                  <Plus className="size-4" />
+                  Add question
                 </Button>
+                <span className="text-sm text-muted">
+                  {customQuestions.length} of {MAX_QUESTIONS}
+                </span>
               </div>
+            </div>
+          )}
+        </Card.Content>
 
-              {recordedChunks.length > 0 && !isRecording && (
-                <Alert status="success">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>Answer recorded. Ready to submit.</Alert.Title>
-                  </Alert.Content>
-                </Alert>
-              )}
-            </Card>
+        <Card.Footer className="justify-between">
+          <Button variant="ghost" onPress={onBack}>
+            Back
+          </Button>
+          <Button
+            onPress={onContinue}
+            isDisabled={
+              questionSource === "custom" && !customQuestionsReady
+            }
+          >
+            Continue
+          </Button>
+        </Card.Footer>
+      </Card>
+    </PageContainer>
+  );
+};
+
+const SetupStage: React.FC<{
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  permissionGranted: boolean;
+  cameraError: string;
+  onEnableCamera: () => void;
+  onContinue: () => void;
+}> = ({
+  videoRef,
+  canvasRef,
+  permissionGranted,
+  cameraError,
+  onEnableCamera,
+  onContinue,
+}) => (
+  <PageContainer className="flex justify-center">
+    <Card className="w-full max-w-4xl gap-6 p-8">
+      <Card.Header className="items-center gap-1 text-center">
+        <Card.Title className="text-3xl font-semibold tracking-tight">
+          Camera & audio setup
+        </Card.Title>
+        <Card.Description className="text-base">
+          Check that you're visible and that the level meter moves when
+          you speak.
+        </Card.Description>
+      </Card.Header>
+
+      <Card.Content className="gap-4">
+        <div className="relative aspect-video overflow-hidden rounded-2xl bg-surface-secondary">
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            className="h-full w-full object-cover"
+          />
+          {!permissionGranted && (
+            <div className="absolute inset-0 flex items-center justify-center bg-surface-secondary">
+              <div className="text-center text-muted">
+                <Camera className="mx-auto mb-4 size-16 opacity-50" />
+                <p className="text-lg">Camera preview will appear here</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {cameraError && (
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Camera unavailable</Alert.Title>
+              <Alert.Description>{cameraError}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
+
+        <div className="h-20 overflow-hidden rounded-2xl bg-surface-secondary">
+          <canvas
+            ref={canvasRef}
+            width="800"
+            height="80"
+            className="h-full w-full"
+          />
+        </div>
+      </Card.Content>
+
+      <Card.Footer className="justify-center">
+        {!permissionGranted ? (
+          <Button size="lg" onPress={onEnableCamera}>
+            <Camera className="size-5" />
+            Enable camera & microphone
+          </Button>
+        ) : (
+          <Button size="lg" onPress={onContinue}>
+            <CheckCircle className="size-5" />
+            Continue to interview
+          </Button>
+        )}
+      </Card.Footer>
+    </Card>
+  </PageContainer>
+);
+
+const RecordingStage: React.FC<{
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  questions: string[];
+  currentQuestion: number;
+  answeredCount: number;
+  hasRecording: boolean;
+  isRecording: boolean;
+  isSubmitting: boolean;
+  onStartRecording: () => void;
+  onStopRecording: () => void;
+  onSubmit: () => void;
+  onSkip: () => void;
+}> = ({
+  videoRef,
+  canvasRef,
+  questions,
+  currentQuestion,
+  answeredCount,
+  hasRecording,
+  isRecording,
+  isSubmitting,
+  onStartRecording,
+  onStopRecording,
+  onSubmit,
+  onSkip,
+}) => (
+  <PageContainer>
+    <PageHeader
+      title={`Question ${currentQuestion + 1} of ${questions.length}`}
+      description="Record your answer, then submit it for analysis."
+      actions={
+        <Chip color="accent" variant="soft">
+          {answeredCount} answered
+        </Chip>
+      }
+    />
+
+    <div className="grid gap-6 md:grid-cols-2">
+      <Card className="gap-4">
+        <div className="aspect-video overflow-hidden rounded-2xl bg-surface-secondary">
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            className="h-full w-full object-cover"
+          />
+        </div>
+        <div className="h-24 overflow-hidden rounded-2xl bg-surface-secondary">
+          <canvas
+            ref={canvasRef}
+            width="800"
+            height="96"
+            className="h-full w-full"
+          />
+        </div>
+      </Card>
+
+      <Card className="gap-4">
+        <Card variant="secondary" className="flex-1 p-6">
+          <Card.Header>
+            <Card.Description className="text-xs font-semibold uppercase tracking-wide">
+              Your question
+            </Card.Description>
+          </Card.Header>
+          <Card.Content>
+            <p className="text-xl leading-relaxed">
+              {questions[currentQuestion]}
+            </p>
+          </Card.Content>
+        </Card>
+
+        {!isRecording ? (
+          <Button
+            fullWidth
+            size="lg"
+            variant="danger"
+            onPress={onStartRecording}
+            isDisabled={isSubmitting}
+          >
+            <Mic className="size-5" />
+            Start recording answer
+          </Button>
+        ) : (
+          <Button
+            fullWidth
+            size="lg"
+            variant="secondary"
+            className="animate-pulse"
+            onPress={onStopRecording}
+          >
+            <Square className="size-5" />
+            Stop recording
+          </Button>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <Button
+            size="lg"
+            onPress={onSubmit}
+            isDisabled={!hasRecording}
+            isPending={isSubmitting}
+          >
+            {!isSubmitting && <Send className="size-5" />}
+            {isSubmitting ? "Uploading..." : "Submit answer"}
+          </Button>
+          <Button
+            size="lg"
+            variant="outline"
+            onPress={onSkip}
+            isDisabled={isSubmitting}
+          >
+            <SkipForward className="size-5" />
+            Skip question
+          </Button>
+        </div>
+
+        {hasRecording && !isRecording && (
+          <Alert status="success">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Answer recorded. Ready to submit.</Alert.Title>
+            </Alert.Content>
+          </Alert>
+        )}
+      </Card>
+    </div>
+  </PageContainer>
+);
+
+const CompleteStage: React.FC<{
+  submitState: SubmitState;
+  answeredCount: number;
+  questionCount: number;
+  quota: Quota | null;
+  limitReached: boolean;
+  onRetry: () => void;
+  onRestart: () => void;
+}> = ({
+  submitState,
+  answeredCount,
+  questionCount,
+  quota,
+  limitReached,
+  onRetry,
+  onRestart,
+}) => {
+  const navigate = useNavigate();
+
+  return (
+    <PageContainer className="flex justify-center">
+      <Card className="w-full max-w-2xl gap-6 p-8">
+        <Card.Header className="items-center gap-2 text-center">
+          <IconTile size="lg">
+            {submitState === "submitting" ? (
+              <Spinner color="current" />
+            ) : (
+              <CheckCircle className="size-7" />
+            )}
+          </IconTile>
+          <Card.Title className="mt-2 text-3xl font-semibold tracking-tight">
+            {submitState === "submitting"
+              ? "Submitting your interview..."
+              : answeredCount === 0
+              ? "No answers recorded"
+              : submitState === "failed"
+              ? "Almost done"
+              : "Interview submitted!"}
+          </Card.Title>
+          <Card.Description className="text-base">
+            {answeredCount === 0
+              ? "You skipped every question, so there's nothing to analyze."
+              : "We're analyzing your answers now. Your results are usually ready on the results page within a few minutes."}
+          </Card.Description>
+        </Card.Header>
+
+        <Card.Content className="gap-6">
+          {submitState === "failed" && (
+            <Alert status="danger">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>We couldn't submit your interview</Alert.Title>
+                <Alert.Description>
+                  Your answers are saved. Try submitting again.
+                </Alert.Description>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  className="mt-2"
+                  onPress={onRetry}
+                >
+                  Retry
+                </Button>
+              </Alert.Content>
+            </Alert>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <StatCard
+              label="Questions answered"
+              value={answeredCount}
+            />
+            <StatCard label="Total questions" value={questionCount} />
           </div>
-        </PageContainer>
-      )}
 
-      {stage === "complete" && (
-        <PageContainer className="flex justify-center">
-          <Card className="w-full max-w-2xl gap-6 p-8">
-            <Card.Header className="items-center gap-2 text-center">
-              <IconTile size="lg">
-                {submitState === "submitting" ? (
-                  <Spinner color="current" />
-                ) : (
-                  <CheckCircle className="size-7" />
-                )}
-              </IconTile>
-              <Card.Title className="mt-2 text-3xl font-semibold tracking-tight">
-                {submitState === "submitting"
-                  ? "Submitting your interview..."
-                  : recordedAnswers.length === 0
-                  ? "No answers recorded"
-                  : submitState === "failed"
-                  ? "Almost done"
-                  : "Interview submitted!"}
-              </Card.Title>
-              <Card.Description className="text-base">
-                {recordedAnswers.length === 0
-                  ? "You skipped every question, so there's nothing to analyze."
-                  : "We're analyzing your answers now. Your results are usually ready on the results page within a few minutes."}
-              </Card.Description>
-            </Card.Header>
+          {quota && quota.limit !== null && (
+            <p className="text-center text-sm text-muted">
+              {limitReached
+                ? `You've used all ${quota.limit} interviews on your account.`
+                : `${quota.limit - quota.used} of ${quota.limit} interviews left on your account.`}
+            </p>
+          )}
 
-            <Card.Content className="gap-6">
-              {submitState === "failed" && (
-                <Alert status="danger">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>We couldn't submit your interview</Alert.Title>
-                    <Alert.Description>
-                      Your answers are saved. Try submitting again.
-                    </Alert.Description>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      className="mt-2"
-                      onPress={() => finishInterview(recordedAnswers.length)}
-                    >
-                      Retry
-                    </Button>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              <div className="grid grid-cols-2 gap-4">
-                <StatCard
-                  label="Questions answered"
-                  value={recordedAnswers.length}
-                />
-                <StatCard label="Total questions" value={questions.length} />
-              </div>
-
-              {quota && quota.limit !== null && (
-                <p className="text-center text-sm text-muted">
-                  {limitReached
-                    ? `You've used all ${quota.limit} interviews on your account.`
-                    : `${quota.limit - quota.used} of ${quota.limit} interviews left on your account.`}
-                </p>
-              )}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Button
-                  size="lg"
-                  onPress={() => navigate("/interview-result")}
-                >
-                  View results
-                </Button>
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  onPress={resetInterview}
-                  isDisabled={limitReached}
-                >
-                  <RotateCcw className="size-4" />
-                  Start new interview
-                </Button>
-              </div>
-            </Card.Content>
-          </Card>
-        </PageContainer>
-      )}
-    </>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Button
+              size="lg"
+              onPress={() => navigate("/interview-result")}
+            >
+              View results
+            </Button>
+            <Button
+              size="lg"
+              variant="secondary"
+              onPress={onRestart}
+              isDisabled={limitReached}
+            >
+              <RotateCcw className="size-4" />
+              Start new interview
+            </Button>
+          </div>
+        </Card.Content>
+      </Card>
+    </PageContainer>
   );
 };
 

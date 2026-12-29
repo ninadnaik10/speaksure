@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import {
@@ -112,7 +112,6 @@ interface ApiResponse {
 type ViewMode = "list" | "detail";
 
 const InterviewerDashboard: React.FC = () => {
-  const navigate = useNavigate();
   const { authFetch } = useAuth();
   const [interviews, setInterviews] = useState<InterviewData[]>([]);
   const [selectedInterview, setSelectedInterview] =
@@ -120,11 +119,7 @@ const InterviewerDashboard: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [view, setView] = useState<ViewMode>("list");
 
-  useEffect(() => {
-    fetchInterviews();
-  }, []);
-
-  const fetchInterviews = async (): Promise<void> => {
+  const fetchInterviews = useCallback(async (): Promise<void> => {
     try {
       const response = await authFetch("get_results");
       if (!response.ok) throw new Error("Failed to fetch interviews");
@@ -136,7 +131,11 @@ const InterviewerDashboard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [authFetch]);
+
+  useEffect(() => {
+    fetchInterviews();
+  }, [fetchInterviews]);
 
   // Poll while any interview is still waiting for or undergoing analysis.
   const hasPending = interviews.some((i) => isPending(statusOf(i)));
@@ -144,93 +143,121 @@ const InterviewerDashboard: React.FC = () => {
     if (!hasPending) return;
     const timer = setInterval(fetchInterviews, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-    // fetchInterviews only reads stable setters and authFetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasPending]);
+  }, [hasPending, fetchInterviews]);
 
-  const getScoreColor = (
-    score: number
-  ): "success" | "accent" | "warning" | "danger" => {
-    if (score >= 4) return "success";
-    if (score >= 3) return "accent";
-    if (score >= 2) return "warning";
-    return "danger";
-  };
+  if (view === "list") {
+    return (
+      <InterviewList
+        interviews={interviews}
+        loading={loading}
+        onSelect={(interview) => {
+          setSelectedInterview(interview);
+          setView("detail");
+        }}
+      />
+    );
+  }
 
-  const calculateAvgSpeechRate = (responses: InterviewResponse[]): string => {
-    if (!responses || responses.length === 0) return "0.0";
-    const sum = responses.reduce((acc, r) => acc + (r.speech_rate_wpm || 0), 0);
-    return (sum / responses.length).toFixed(1);
-  };
+  return (
+    selectedInterview && (
+      <InterviewDetail
+        interview={selectedInterview}
+        onBack={() => setView("list")}
+      />
+    )
+  );
+};
 
-  const getScoreLabel = (score: number): string => {
-    if (score >= 4) return "Very Confident";
-    if (score >= 3) return "Confident";
-    if (score >= 2) return "Somewhat Confident";
-    return "Not Confident";
-  };
+const getScoreColor = (
+  score: number
+): "success" | "accent" | "warning" | "danger" => {
+  if (score >= 4) return "success";
+  if (score >= 3) return "accent";
+  if (score >= 2) return "warning";
+  return "danger";
+};
 
-  const calculateOverallScore = (responses: InterviewResponse[]): string => {
-    if (!responses || responses.length === 0) return "0";
-    const sum = responses.reduce((acc, r) => acc + (r.avg_prediction || 0), 0);
-    return (sum / responses.length).toFixed(1);
-  };
+const calculateAvgSpeechRate = (responses: InterviewResponse[]): string => {
+  if (!responses || responses.length === 0) return "0.0";
+  const sum = responses.reduce((acc, r) => acc + (r.speech_rate_wpm || 0), 0);
+  return (sum / responses.length).toFixed(1);
+};
 
-  const countFillerWords = (text: string): number => {
-    if (!text) return 0;
+const getScoreLabel = (score: number): string => {
+  if (score >= 4) return "Very Confident";
+  if (score >= 3) return "Confident";
+  if (score >= 2) return "Somewhat Confident";
+  return "Not Confident";
+};
 
-    const pattern = new RegExp(`\\b(${FILLER_WORDS.join("|")})\\b`, "gi");
-    const matches = text.match(pattern);
-    return matches ? matches.length : 0;
-  };
+const calculateOverallScore = (responses: InterviewResponse[]): string => {
+  if (!responses || responses.length === 0) return "0";
+  const sum = responses.reduce((acc, r) => acc + (r.avg_prediction || 0), 0);
+  return (sum / responses.length).toFixed(1);
+};
 
-  const highlightFillerWords = (text: string): React.ReactElement => {
-    if (!text) return <span>No transcript available</span>;
+const countFillerWords = (text: string): number => {
+  if (!text) return 0;
 
-    // Create a regex pattern that matches filler words with word boundaries
-    const pattern = new RegExp(`\\b(${FILLER_WORDS.join("|")})\\b`, "gi");
+  const pattern = new RegExp(`\\b(${FILLER_WORDS.join("|")})\\b`, "gi");
+  const matches = text.match(pattern);
+  return matches ? matches.length : 0;
+};
 
-    const parts: React.ReactElement[] = [];
-    let lastIndex = 0;
-    let match;
+const highlightFillerWords = (text: string): React.ReactElement => {
+  if (!text) return <span>No transcript available</span>;
 
-    // Find all matches and split the text
-    const regex = new RegExp(pattern);
-    while ((match = regex.exec(text)) !== null) {
-      // Add text before the match
-      if (match.index > lastIndex) {
-        parts.push(
-          <span key={`text-${lastIndex}`}>
-            {text.substring(lastIndex, match.index)}
-          </span>
-        );
-      }
+  // Create a regex pattern that matches filler words with word boundaries
+  const pattern = new RegExp(`\\b(${FILLER_WORDS.join("|")})\\b`, "gi");
 
-      // Add the highlighted filler word
+  const parts: React.ReactElement[] = [];
+  let lastIndex = 0;
+  let match;
+
+  // Find all matches and split the text
+  const regex = new RegExp(pattern);
+  while ((match = regex.exec(text)) !== null) {
+    // Add text before the match
+    if (match.index > lastIndex) {
       parts.push(
-        <span
-          key={`filler-${match.index}`}
-          className="rounded bg-warning-soft px-1 text-warning-soft-foreground"
-          title="Filler word"
-        >
-          {match[0]}
+        <span key={`text-${lastIndex}`}>
+          {text.substring(lastIndex, match.index)}
         </span>
       );
-
-      lastIndex = regex.lastIndex;
     }
 
-    // Add remaining text
-    if (lastIndex < text.length) {
-      parts.push(
-        <span key={`text-${lastIndex}`}>{text.substring(lastIndex)}</span>
-      );
-    }
+    // Add the highlighted filler word
+    parts.push(
+      <span
+        key={`filler-${match.index}`}
+        className="rounded bg-warning-soft px-1 text-warning-soft-foreground"
+        title="Filler word"
+      >
+        {match[0]}
+      </span>
+    );
 
-    return <>{parts}</>;
-  };
+    lastIndex = regex.lastIndex;
+  }
 
-  const renderInterviewList = (): React.ReactElement => (
+  // Add remaining text
+  if (lastIndex < text.length) {
+    parts.push(
+      <span key={`text-${lastIndex}`}>{text.substring(lastIndex)}</span>
+    );
+  }
+
+  return <>{parts}</>;
+};
+
+const InterviewList: React.FC<{
+  interviews: InterviewData[];
+  loading: boolean;
+  onSelect: (interview: InterviewData) => void;
+}> = ({ interviews, loading, onSelect }) => {
+  const navigate = useNavigate();
+
+  return (
     <PageContainer>
       <PageHeader
         title="My Results"
@@ -299,10 +326,7 @@ const InterviewerDashboard: React.FC = () => {
               <button
                 key={interview.interview_id}
                 type="button"
-                onClick={() => {
-                  setSelectedInterview(interview);
-                  setView("detail");
-                }}
+                onClick={() => onSelect(interview)}
                 className="group w-full rounded-3xl text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <Card className="gap-5 p-6 transition-colors group-hover:bg-surface-hover">
@@ -384,187 +408,186 @@ const InterviewerDashboard: React.FC = () => {
       )}
     </PageContainer>
   );
+};
 
-  const renderInterviewDetail = (): React.ReactElement | null => {
-    if (!selectedInterview) return null;
+const InterviewDetail: React.FC<{
+  interview: InterviewData;
+  onBack: () => void;
+}> = ({ interview, onBack }) => {
+  const overallScore = calculateOverallScore(interview.responses);
+  const avgFillerWordsPerResponse =
+    interview.responses?.length > 0
+      ? Math.round(
+          interview.responses.reduce(
+            (sum, r) => sum + countFillerWords(r.transcript || ""),
+            0
+          ) / interview.responses.length
+        )
+      : 0;
+  const avgSpeechRate = calculateAvgSpeechRate(interview.responses);
 
-    const overallScore = calculateOverallScore(selectedInterview.responses);
-    const avgFillerWordsPerResponse =
-      selectedInterview.responses?.length > 0
-        ? Math.round(
-            selectedInterview.responses.reduce(
-              (sum, r) => sum + countFillerWords(r.transcript || ""),
-              0
-            ) / selectedInterview.responses.length
-          )
-        : 0;
-    const avgSpeechRate = calculateAvgSpeechRate(selectedInterview.responses);
+  return (
+    <PageContainer>
+      <Button
+        variant="ghost"
+        className="mb-6"
+        onPress={onBack}
+      >
+        <ArrowLeft className="size-4" />
+        Back to interviews
+      </Button>
 
-    return (
-      <PageContainer>
-        <Button
-          variant="ghost"
-          className="mb-6"
-          onPress={() => setView("list")}
-        >
-          <ArrowLeft className="size-4" />
-          Back to interviews
-        </Button>
-
-        <Card className="mb-6 gap-6 p-6 sm:p-8">
-          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-4">
-              <Avatar size="lg" color="accent" variant="soft" className="size-16">
-                <Avatar.Fallback className="text-2xl">
-                  {selectedInterview.name?.charAt(0).toUpperCase() || "U"}
-                </Avatar.Fallback>
-              </Avatar>
-              <div className="space-y-1">
-                <h1 className="text-3xl font-semibold tracking-tight">
-                  {selectedInterview.name || "Untitled interview"}
-                </h1>
-                <Chip
-                  variant="soft"
-                  color={getScoreColor(parseFloat(overallScore))}
-                >
-                  {getScoreLabel(parseFloat(overallScore))}
-                </Chip>
-              </div>
-            </div>
-            <div className="sm:text-right">
-              <div className="text-sm text-muted">Overall confidence score</div>
-              <div className="text-5xl font-semibold tracking-tight">
-                {overallScore}
-              </div>
-              <div className="text-sm text-muted">out of 5.0</div>
+      <Card className="mb-6 gap-6 p-6 sm:p-8">
+        <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <Avatar size="lg" color="accent" variant="soft" className="size-16">
+              <Avatar.Fallback className="text-2xl">
+                {interview.name?.charAt(0).toUpperCase() || "U"}
+              </Avatar.Fallback>
+            </Avatar>
+            <div className="space-y-1">
+              <h1 className="text-3xl font-semibold tracking-tight">
+                {interview.name || "Untitled interview"}
+              </h1>
+              <Chip
+                variant="soft"
+                color={getScoreColor(parseFloat(overallScore))}
+              >
+                {getScoreLabel(parseFloat(overallScore))}
+              </Chip>
             </div>
           </div>
-
-          <div className="grid gap-4 md:grid-cols-3">
-            <StatCard
-              icon={<MessageSquare className="size-4" />}
-              label="Avg filler words / response"
-              value={avgFillerWordsPerResponse}
-            />
-            <StatCard
-              icon={<Clock className="size-4" />}
-              label="Avg speech rate"
-              value={avgSpeechRate}
-              hint="words per minute"
-            />
-            <StatCard
-              icon={<BarChart3 className="size-4" />}
-              label="Total responses"
-              value={selectedInterview.responses?.length || 0}
-            />
+          <div className="sm:text-right">
+            <div className="text-sm text-muted">Overall confidence score</div>
+            <div className="text-5xl font-semibold tracking-tight">
+              {overallScore}
+            </div>
+            <div className="text-sm text-muted">out of 5.0</div>
           </div>
-        </Card>
-
-        <div className="space-y-6">
-          {selectedInterview.responses?.map((response, idx) => (
-            <Card key={idx} className="gap-6 p-6">
-              <Card.Header className="gap-2">
-                <Chip color="accent" variant="soft" className="self-start">
-                  Question {idx + 1}
-                </Chip>
-                <Card.Title className="text-xl font-semibold">
-                  {response.question}
-                </Card.Title>
-              </Card.Header>
-
-              <Card.Content className="gap-6">
-                <div>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                    Transcript
-                  </h4>
-                  <p className="text-lg leading-relaxed">
-                    {highlightFillerWords(response.transcript)}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                  <StatCard
-                    label="Confidence score"
-                    value={response.avg_prediction?.toFixed(1) || "0.0"}
-                  >
-                    <Chip
-                      size="sm"
-                      variant="soft"
-                      color={getScoreColor(response.avg_prediction)}
-                      className="mt-1 self-start"
-                    >
-                      {getScoreLabel(response.avg_prediction)}
-                    </Chip>
-                  </StatCard>
-                  <StatCard
-                    label="Speech rate"
-                    value={response.speech_rate_wpm?.toFixed(1) || 0}
-                    hint="WPM"
-                  />
-                  <StatCard
-                    label="Words spoken"
-                    value={response.numofwords || 0}
-                    hint="words"
-                  />
-                  <StatCard
-                    label="Filler words"
-                    value={countFillerWords(response.transcript || "")}
-                    hint="detected"
-                  />
-                </div>
-
-                {response.feedback && response.feedback.trim().length > 0 ? (
-                  <Alert status="accent">
-                    <Alert.Indicator>
-                      <Sparkles className="size-4" />
-                    </Alert.Indicator>
-                    <Alert.Content>
-                      <Alert.Title>AI feedback</Alert.Title>
-                      <Alert.Description>
-                        <ul className="mt-2 space-y-2">
-                          {response.feedback
-                            .split("\n")
-                            .filter((line) => line.trim())
-                            .map((line, lineIdx) => (
-                              <li key={lineIdx} className="flex items-start gap-2">
-                                <span>•</span>
-                                <span className="flex-1">
-                                  {line.replace(/^\*\s*/, "").trim()}
-                                </span>
-                              </li>
-                            ))}
-                        </ul>
-                      </Alert.Description>
-                    </Alert.Content>
-                  </Alert>
-                ) : response.feedback_unavailable ? (
-                  <Alert status="warning">
-                    <Alert.Indicator />
-                    <Alert.Content>
-                      <Alert.Title>AI feedback unavailable</Alert.Title>
-                      <Alert.Description>
-                        The feedback service was busy when this answer was
-                        analyzed. The scores and transcript above are complete.
-                      </Alert.Description>
-                    </Alert.Content>
-                  </Alert>
-                ) : (
-                  <Alert>
-                    <Alert.Indicator />
-                    <Alert.Content>
-                      <Alert.Title>No feedback available yet.</Alert.Title>
-                    </Alert.Content>
-                  </Alert>
-                )}
-              </Card.Content>
-            </Card>
-          ))}
         </div>
-      </PageContainer>
-    );
-  };
 
-  return view === "list" ? renderInterviewList() : renderInterviewDetail();
+        <div className="grid gap-4 md:grid-cols-3">
+          <StatCard
+            icon={<MessageSquare className="size-4" />}
+            label="Avg filler words / response"
+            value={avgFillerWordsPerResponse}
+          />
+          <StatCard
+            icon={<Clock className="size-4" />}
+            label="Avg speech rate"
+            value={avgSpeechRate}
+            hint="words per minute"
+          />
+          <StatCard
+            icon={<BarChart3 className="size-4" />}
+            label="Total responses"
+            value={interview.responses?.length || 0}
+          />
+        </div>
+      </Card>
+
+      <div className="space-y-6">
+        {interview.responses?.map((response, idx) => (
+          <Card key={`${interview.interview_id}-${idx}`} className="gap-6 p-6">
+            <Card.Header className="gap-2">
+              <Chip color="accent" variant="soft" className="self-start">
+                Question {idx + 1}
+              </Chip>
+              <Card.Title className="text-xl font-semibold">
+                {response.question}
+              </Card.Title>
+            </Card.Header>
+
+            <Card.Content className="gap-6">
+              <div>
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                  Transcript
+                </h4>
+                <p className="text-lg leading-relaxed">
+                  {highlightFillerWords(response.transcript)}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                <StatCard
+                  label="Confidence score"
+                  value={response.avg_prediction?.toFixed(1) || "0.0"}
+                >
+                  <Chip
+                    size="sm"
+                    variant="soft"
+                    color={getScoreColor(response.avg_prediction)}
+                    className="mt-1 self-start"
+                  >
+                    {getScoreLabel(response.avg_prediction)}
+                  </Chip>
+                </StatCard>
+                <StatCard
+                  label="Speech rate"
+                  value={response.speech_rate_wpm?.toFixed(1) || 0}
+                  hint="WPM"
+                />
+                <StatCard
+                  label="Words spoken"
+                  value={response.numofwords || 0}
+                  hint="words"
+                />
+                <StatCard
+                  label="Filler words"
+                  value={countFillerWords(response.transcript || "")}
+                  hint="detected"
+                />
+              </div>
+
+              {response.feedback && response.feedback.trim().length > 0 ? (
+                <Alert status="accent">
+                  <Alert.Indicator>
+                    <Sparkles className="size-4" />
+                  </Alert.Indicator>
+                  <Alert.Content>
+                    <Alert.Title>AI feedback</Alert.Title>
+                    <Alert.Description>
+                      <ul className="mt-2 space-y-2">
+                        {response.feedback
+                          .split("\n")
+                          .filter((line) => line.trim())
+                          .map((line, lineIdx) => (
+                            <li key={lineIdx} className="flex items-start gap-2">
+                              <span>•</span>
+                              <span className="flex-1">
+                                {line.replace(/^\*\s*/, "").trim()}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              ) : response.feedback_unavailable ? (
+                <Alert status="warning">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>AI feedback unavailable</Alert.Title>
+                    <Alert.Description>
+                      The feedback service was busy when this answer was
+                      analyzed. The scores and transcript above are complete.
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              ) : (
+                <Alert>
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>No feedback available yet.</Alert.Title>
+                  </Alert.Content>
+                </Alert>
+              )}
+            </Card.Content>
+          </Card>
+        ))}
+      </div>
+    </PageContainer>
+  );
 };
 
 export default InterviewerDashboard;
